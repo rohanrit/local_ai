@@ -21,7 +21,7 @@ const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
 const MAX_CONTEXT_CHARS = 60000;
 
 export class ChatViewProvider implements vscode.WebviewViewProvider {
-  public static readonly viewType = 'localAi.chatView';
+  public static readonly viewType = 'ritai.chatView';
 
   private view?: vscode.WebviewView;
   private messages: ChatMessage[] = [];
@@ -105,10 +105,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         this.post({ type: 'info', text: 'Attachment removed.' });
         break;
       case 'openSettings':
-        await vscode.commands.executeCommand('workbench.action.openSettings', 'localAi');
+        await vscode.commands.executeCommand('workbench.action.openSettings', 'ritai');
         break;
       case 'addModelDirectory':
-        await vscode.commands.executeCommand('localAi.addModelDirectory');
+        await vscode.commands.executeCommand('ritai.addModelDirectory');
         break;
       case 'extractDocument':
         await this.attachDocument(msg.path);
@@ -146,12 +146,13 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     if (await this.backend.isHealthy()) {
       return;
     }
-    this.post({ type: 'info', text: 'Starting local AI backend...' });
+    this.post({ type: 'modelStatus', state: 'loading', text: 'Starting Rit AI backend...' });
     try {
       await this.backend.start(this.extensionUri.fsPath);
-      this.post({ type: 'info', text: 'Backend ready.' });
+      this.post({ type: 'modelStatus', state: 'ready', text: 'Backend ready.' });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
+      this.post({ type: 'modelStatus', state: 'error', text: `Backend failed to start: ${message}` });
       this.post({ type: 'error', text: `Backend failed to start: ${message}` });
     }
   }
@@ -160,10 +161,14 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     try {
       if (!(await this.backend.isHealthy())) {
         this.post({ type: 'status', status: null, error: 'Backend not running.' });
+        this.post({ type: 'modelStatus', state: 'error', text: 'Backend not running.' });
         return;
       }
       const status = await this.backend.getStatus();
       this.post({ type: 'status', status });
+      if (status.currentModel) {
+        this.post({ type: 'modelStatus', state: 'ready', text: `Model loaded: ${status.currentModel}` });
+      }
       if (status.engineError) {
         this.post({ type: 'error', text: `Backend engine error: ${status.engineError}` });
       }
@@ -202,14 +207,15 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 
   async selectModel(filename: string): Promise<void> {
     await this.ensureBackend();
-    this.post({ type: 'info', text: `Loading model: ${filename}...` });
+    this.post({ type: 'modelStatus', state: 'loading', text: `Loading model: ${filename}...` });
     try {
       const res = await this.backend.loadModel(filename);
-      this.post({ type: 'info', text: `Model loaded: ${res.currentModel}` });
+      this.post({ type: 'modelStatus', state: 'ready', text: `Model loaded: ${res.currentModel}` });
       await this.pushStatus();
       await this.pushModels();
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
+      this.post({ type: 'modelStatus', state: 'error', text: `Failed to load model: ${message}` });
       this.post({ type: 'error', text: `Failed to load model: ${message}` });
     }
   }
@@ -595,7 +601,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 
     await this.ensureBackend();
     if (!(await this.backend.isHealthy())) {
-      this.post({ type: 'error', text: 'Backend is not running. Use "Local AI: Start Backend" or check settings.' });
+      this.post({ type: 'error', text: 'Backend is not running. Use "Rit AI: Start Backend" or check settings.' });
       return;
     }
 
@@ -683,7 +689,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     if (this.view) {
       this.view.show?.(true);
     } else {
-      await vscode.commands.executeCommand('localAi.chatView.focus');
+      await vscode.commands.executeCommand('ritai.chatView.focus');
     }
   }
 
@@ -703,48 +709,55 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}'; img-src ${webview.cspSource} data: https:;" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <link href="${styleUri}" rel="stylesheet" />
-  <title>Local AI Chat</title>
+  <title>Rit AI Chat</title>
 </head>
 <body>
   <div class="app">
     <header class="header">
       <div class="title-row">
-        <div class="title">Local AI</div>
+        <div class="title">Rit AI</div>
         <div class="status-pill" id="statusPill" title="Backend status">offline</div>
       </div>
       <div class="subtitle" id="statusText">Connecting...</div>
     </header>
 
-    <section class="panel">
-      <div class="row">
-        <label class="label" for="modelSelect">Model</label>
-        <div class="row-inline">
-          <select id="modelSelect" class="select">
-            <option value="">No models found</option>
-          </select>
-          <button id="loadModelBtn" class="btn secondary" title="Load selected model">Load</button>
+    <section class="panel collapsible-model" id="modelPanel">
+      <button class="model-panel-header" id="modelPanelHeader" title="Toggle Model section" aria-expanded="true">
+        <span class="model-panel-title">Model</span>
+        <span class="model-panel-chevron" id="modelPanelChevron">&#9662;</span>
+      </button>
+      <div class="model-panel-body" id="modelPanelBody">
+        <div class="row">
+          <label class="label" for="modelSelect">Loaded / Local Model</label>
+          <div class="row-inline">
+            <select id="modelSelect" class="select">
+              <option value="">No models found</option>
+            </select>
+            <button id="loadModelBtn" class="btn secondary" title="Load selected model">Load</button>
+          </div>
         </div>
-      </div>
-      <div class="row">
-        <label class="label" for="downloadSelect">Download</label>
-        <div class="row-inline">
-          <select id="downloadSelect" class="select">
-            <option value="">Loading catalog...</option>
-          </select>
-          <button id="downloadBtn" class="btn secondary" title="Download selected model">Get</button>
+        <div class="row">
+          <label class="label" for="downloadSelect">Download</label>
+          <div class="row-inline">
+            <select id="downloadSelect" class="select">
+              <option value="">Loading catalog...</option>
+            </select>
+            <button id="downloadBtn" class="btn secondary" title="Download selected model">Get</button>
+          </div>
+          <div class="progress-wrap" id="downloadProgressWrap" aria-hidden="true">
+            <div class="progress-bar"><div class="progress-fill" id="downloadProgressFill"></div></div>
+            <div class="progress-text" id="downloadProgressText"></div>
+          </div>
         </div>
-        <div class="progress-wrap" id="downloadProgressWrap" aria-hidden="true">
-          <div class="progress-bar"><div class="progress-fill" id="downloadProgressFill"></div></div>
-          <div class="progress-text" id="downloadProgressText"></div>
+        <div class="toolbar">
+          <button id="refreshBtn" class="btn ghost" title="Refresh models and status">Refresh</button>
+          <button id="addModelDirBtn" class="btn ghost" title="Add a folder containing GGUF models (e.g. another drive)">Add Model Folder</button>
+          <button id="settingsBtn" class="btn ghost" title="Open extension settings">Settings</button>
+          <button id="clearBtn" class="btn ghost" title="Clear chat">Clear</button>
         </div>
+        <div class="model-dirs" id="modelDirsText" title="Configured model folders"></div>
+        <div class="model-status" id="modelStatusText" title="Model loading status">No model loaded</div>
       </div>
-      <div class="toolbar">
-        <button id="refreshBtn" class="btn ghost" title="Refresh models and status">Refresh</button>
-        <button id="addModelDirBtn" class="btn ghost" title="Add a folder containing GGUF models (e.g. another drive)">Add Model Folder</button>
-        <button id="settingsBtn" class="btn ghost" title="Open extension settings">Settings</button>
-        <button id="clearBtn" class="btn ghost" title="Clear chat">Clear</button>
-      </div>
-      <div class="model-dirs" id="modelDirsText" title="Configured model folders"></div>
     </section>
 
     <main id="messages" class="messages" aria-live="polite">

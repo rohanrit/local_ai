@@ -49,7 +49,7 @@ try:
     from fastapi.responses import JSONResponse, StreamingResponse
 except Exception as e:
     print(
-        "[local-ai-backend] FastAPI is required. Install backend deps with:\n"
+        "[ritai-backend] FastAPI is required. Install backend deps with:\n"
         "  pip install -r vscode-extension/backend/requirements.txt\n"
         f"Import error: {e}",
         file=sys.stderr,
@@ -139,18 +139,24 @@ if LocalAIEngine is None:
     engine_import_error = (
         f"Failed to import LocalAIEngine (llama.cpp backend). {_core_err}\n"
         "This is usually caused by a missing/broken llama-cpp-python install or a Windows policy blocking its DLL. "
-        "Run 'Local AI: Setup Environment' to install dependencies, or reinstall/allow llama-cpp-python."
+        "Run 'Rit AI: Setup Environment' to install dependencies, or reinstall/allow llama-cpp-python."
     )
-    print(f"[local-ai-backend] {engine_import_error}", file=sys.stderr)
+    print(f"[ritai-backend] {engine_import_error}", file=sys.stderr)
 
-app = FastAPI(title="Local AI Backend", version="0.1.0")
+try:
+    from ai_core import agent as ritai_agent
+except Exception as _agent_err:
+    ritai_agent = None  # type: ignore
+    print(f"[ritai-backend] Agent module unavailable: {_agent_err}", file=sys.stderr)
+
+app = FastAPI(title="Rit AI Backend", version="0.2.0")
 
 engine = LocalAIEngine() if LocalAIEngine is not None else None
 if engine is not None and _BOOTSTRAP_MODEL_DIRS:
     try:
         engine.set_model_dirs(_BOOTSTRAP_MODEL_DIRS)
     except Exception as e:
-        print(f"[local-ai-backend] Failed to apply model dirs: {e}", file=sys.stderr)
+        print(f"[ritai-backend] Failed to apply model dirs: {e}", file=sys.stderr)
 engine_lock = threading.Lock()
 current_model_name: Optional[str] = None
 active_stop_event: Optional[threading.Event] = None
@@ -720,6 +726,52 @@ def chat(payload: Dict[str, Any] = Body(...)):
     return StreamingResponse(stream_gen(), media_type="text/event-stream")
 
 
+# ---------------------------------------------------------------------------
+# Rit AI Coding Agent endpoints
+# ---------------------------------------------------------------------------
+
+def _agent_guard():
+    if ritai_agent is None:
+        raise HTTPException(status_code=500, detail="Rit AI agent module is unavailable.")
+    if engine is None or getattr(engine, "model", None) is None:
+        raise HTTPException(status_code=400, detail="No model loaded. Load a local model first.")
+
+
+@app.post("/agent/run")
+def agent_run(payload: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
+    """Run a coding-agent operation against the loaded local model."""
+    _agent_guard()
+    operation = str(payload.get("operation") or "code-review")
+    allowed = {
+        "generate-code", "refactor-code", "analyze-bugs", "generate-tests",
+        "generate-documentation", "security-analysis", "performance-analysis",
+        "code-review", "project-analysis", "apply-changes",
+    }
+    if operation not in allowed:
+        raise HTTPException(status_code=400, detail=f"Unknown agent operation: {operation}")
+    try:
+        max_tokens = int(payload.get("max_tokens", 2048))
+        temperature = float(payload.get("temperature", 0.2))
+        return ritai_agent.run_agent(engine, engine_lock, operation, payload, max_tokens, temperature)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/agent/apply-changes")
+def agent_apply_changes(payload: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
+    """Validate and atomically apply file changes inside the current project."""
+    if ritai_agent is None:
+        raise HTTPException(status_code=500, detail="Rit AI agent module is unavailable.")
+    changes = payload.get("changes") or []
+    project_root = str(payload.get("project_root") or PROJECT_ROOT)
+    try:
+        return ritai_agent.apply_changes(changes, project_root)
+    except ValueError as e:
+        raise HTTPException(status_code=403, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
 @app.post("/shutdown")
 def shutdown() -> Dict[str, Any]:
     # Best-effort: allow the process to exit cleanly.
@@ -749,7 +801,7 @@ def _extract_file_text(file_path: str) -> str:
             if isinstance(content, str) and content.strip():
                 return content
         except Exception as e:
-            print(f"[local-ai-backend] File extraction failed for '{p.name}': {e}", file=sys.stderr)
+            print(f"[ritai-backend] File extraction failed for '{p.name}': {e}", file=sys.stderr)
     # Fallback: plain text read
     try:
         return p.read_text(encoding="utf-8", errors="ignore")
@@ -783,7 +835,7 @@ def _format_eta(seconds: float) -> str:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Local AI backend server for the VS Code extension")
+    parser = argparse.ArgumentParser(description="Rit AI backend server for the VS Code extension")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--project-root", default=str(PROJECT_ROOT))
@@ -809,7 +861,7 @@ def main() -> None:
         try:
             engine.set_model_dirs(dirs)
         except Exception as e:
-            print(f"[local-ai-backend] Failed to apply model dirs: {e}", file=sys.stderr)
+            print(f"[ritai-backend] Failed to apply model dirs: {e}", file=sys.stderr)
 
     import uvicorn
 

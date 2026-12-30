@@ -64,6 +64,11 @@
     downloadProgressFill: document.getElementById('downloadProgressFill'),
     downloadProgressText: document.getElementById('downloadProgressText'),
     modelDirsText: document.getElementById('modelDirsText'),
+    modelPanel: document.getElementById('modelPanel'),
+    modelPanelHeader: document.getElementById('modelPanelHeader'),
+    modelPanelChevron: document.getElementById('modelPanelChevron'),
+    modelPanelBody: document.getElementById('modelPanelBody'),
+    modelStatusText: document.getElementById('modelStatusText'),
     projectOverlay: document.getElementById('projectOverlay'),
     projectTitle: document.getElementById('projectTitle'),
     closeProjectBtn: document.getElementById('closeProjectBtn'),
@@ -131,11 +136,19 @@
     el.modelDirsText.textContent = 'Model folders: ' + list.join(' | ');
   }
 
+  function setModelStatus(state, text) {
+    if (!el.modelStatusText) return;
+    el.modelStatusText.className = 'model-status ' + (state || '');
+    el.modelStatusText.textContent = text || '';
+    el.modelStatusText.style.display = text ? 'block' : 'none';
+  }
+
   function setStatus(status, error) {
     if (!status) {
       el.statusPill.textContent = 'offline';
       el.statusPill.className = 'status-pill offline';
       el.statusText.textContent = error || 'Backend not running.';
+      setModelStatus('error', error || 'Backend not running.');
       renderModelDirs([]);
       return;
     }
@@ -144,6 +157,9 @@
     el.statusPill.className = 'status-pill ' + (ok ? (status.modelLoaded ? 'ready' : 'warn') : 'offline');
     const model = status.currentModel ? `Model: ${status.currentModel}` : 'No model loaded';
     el.statusText.textContent = model;
+    if (!el.modelStatusText || el.modelStatusText.dataset.loading !== 'true') {
+      setModelStatus(status.modelLoaded ? 'ready' : 'warn', status.currentModel ? `Model loaded: ${status.currentModel}` : 'No model loaded');
+    }
     if (status.modelDirs) renderModelDirs(status.modelDirs);
   }
 
@@ -466,6 +482,26 @@
     el.projectOverlay.style.display = visible ? 'flex' : 'none';
   }
 
+  // --- Collapsible Model section ------------------------------------------
+
+  function restoreModelPanelState() {
+    if (!el.modelPanel || !el.modelPanelHeader) return;
+    const collapsed = localStorage.getItem('ritai.modelPanel.collapsed') === 'true';
+    el.modelPanel.classList.toggle('collapsed', collapsed);
+    el.modelPanelHeader.setAttribute('aria-expanded', String(!collapsed));
+    if (el.modelPanelChevron) el.modelPanelChevron.innerHTML = collapsed ? '&#9656;' : '&#9662;';
+  }
+
+  if (el.modelPanelHeader) {
+    el.modelPanelHeader.addEventListener('click', () => {
+      const collapsed = el.modelPanel.classList.toggle('collapsed');
+      el.modelPanelHeader.setAttribute('aria-expanded', String(!collapsed));
+      if (el.modelPanelChevron) el.modelPanelChevron.innerHTML = collapsed ? '&#9656;' : '&#9662;';
+      localStorage.setItem('ritai.modelPanel.collapsed', String(collapsed));
+    });
+  }
+  restoreModelPanelState();
+
   // --- Events -------------------------------------------------------------
 
   el.sendBtn.addEventListener('click', send);
@@ -556,6 +592,11 @@
       case 'status':
         setStatus(msg.status, msg.error);
         break;
+      case 'modelStatus': {
+        el.modelStatusText.dataset.loading = msg.state === 'loading' ? 'true' : 'false';
+        setModelStatus(msg.state, msg.text);
+        break;
+      }
       case 'models':
         setModels(msg.models || [], msg.currentModel || null);
         if (msg.modelDirs) renderModelDirs(msg.modelDirs);
@@ -612,10 +653,12 @@
         if (msg.ok) {
           el.downloadProgressFill.style.width = '100%';
           el.downloadProgressText.textContent = 'Download complete.';
+          setModelStatus('ready', 'Model download complete.');
           appendSystem('Model download complete.', 'success');
           post({ type: 'refreshModels' });
         } else {
           el.downloadProgressText.textContent = `Download failed: ${msg.error || 'unknown error'}`;
+          setModelStatus('error', `Download failed: ${msg.error || 'unknown error'}`);
           appendSystem(`Download failed: ${msg.error || 'unknown error'}`, 'error');
         }
         setTimeout(() => { el.downloadProgressWrap.style.display = 'none'; }, 4000);

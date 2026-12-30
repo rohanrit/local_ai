@@ -1,0 +1,34 @@
+<!-- Structural reference for src/agentPanel.ts getHtml() -->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <link href="agent.css" rel="stylesheet" />
+  <title>Rit AI Agent</title>
+</head>
+<body>
+  <div class="app">
+    <header class="header">
+      <div class="title-row">
+        <span class="title">Rit AI Agent</span>
+        <span class="status-pill" id="agentStatusPill">offline</span>
+      </div>
+      <div class="subtitle" id="projectText">Loading project...</div>
+    </header>
+    <section class="panel collapsible-model" id="modelPanel">
+      <button class="model-panel-header" id="modelPanelHeader">
+        <span class="model-panel-title">Model</span>
+        <span class="model-panel-chevron" id="modelPanelChevron">&#9662;</span>
+      </button>
+      <div class="model-panel-body" id="modelPanelBody">
+        <div class="row-inline">
+          <select id="modelSelect" class="select"><option value="">No models found</option></select>
+          <button id="loadModelBtn" class="btn secondary">Load</button>
+        </div>
+        <div class="model-status" id="modelStatusText">No model loaded</div>
+      </div>
+    </section>
+    <script src="agent.js"></script>
+  </div>
+</body>
+</html>
