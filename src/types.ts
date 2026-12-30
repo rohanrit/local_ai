@@ -164,7 +164,48 @@ export type WebviewToExtensionMessage =
   | { type: 'previewProjectFile'; path: string }
   | { type: 'closeProjectPanel' };
 
+// --- Rit AI Coding Agent ---------------------------------------------------
+
+export type AgentOperation =
+  | 'generate-code'
+  | 'refactor-code'
+  | 'analyze-bugs'
+  | 'generate-tests'
+  | 'generate-documentation'
+  | 'security-analysis'
+  | 'performance-analysis'
+  | 'code-review'
+  | 'project-analysis';
+
+export interface AgentRunResult {
+  ok: boolean;
+  operation: string;
+  response: string;
+  code?: string | null;
+  usage?: ChatUsage;
+}
+
+export interface FileChange {
+  path: string;
+  content: string;
+  originalContent?: string;
+  changeType?: 'create' | 'modify' | 'delete';
+  reasoning?: string;
+}
+
+export interface ChangeHistoryItem {
+  id: string;
+  timestamp: string;
+  command: string;
+  files: Array<{ path: string; backup: string | null }>;
+  status: 'applied' | 'rejected' | 'reverted';
+}
+
+export type AgentStatus = 'ready' | 'thinking' | 'waiting' | 'offline' | 'disabled';
+
 export type ExtensionToWebviewMessage =
+  | { type: 'modelStatus'; state: 'loading' | 'ready' | 'error' | 'warn'; text: string }
+  | { type: 'agentStatus'; status: AgentStatus; text?: string }
   | { type: 'status'; status: BackendStatus | null; error?: string }
   | { type: 'models'; models: ModelInfo[]; currentModel: string | null; modelDirs?: string[] }
   | { type: 'chatStart' }
@@ -182,4 +223,5 @@ export type ExtensionToWebviewMessage =
   | { type: 'projectScanning' }
   | { type: 'projectTree'; tree: ProjectInfo }
   | { type: 'projectFiles'; files: ProjectFileContent[]; errors?: Array<{ path: string; error: string }>; total_tokens_estimate?: number }
-  | { type: 'projectFilePreview'; path: string; content: string; language?: string; lines?: number };
+  | { type: 'projectFilePreview'; path: string; content: string; language?: string; lines?: number }
+  | { type: 'agentResult'; operation: string; response: string; appliedFiles?: string[] };

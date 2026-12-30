@@ -15,6 +15,8 @@ import {
   ProjectFileContent,
   ProjectFileEntry,
   ProjectInfo,
+  AgentRunResult,
+  FileChange,
 } from './types';
 
 interface StreamHandlers {
@@ -74,7 +76,7 @@ export class BackendClient {
   }
 
   get config() {
-    const cfg = vscode.workspace.getConfiguration('localAi');
+    const cfg = vscode.workspace.getConfiguration('ritai');
     return {
       pythonPath: cfg.get<string>('pythonPath', 'python'),
       host: cfg.get<string>('backendHost', '127.0.0.1'),
@@ -165,8 +167,8 @@ export class BackendClient {
     const hasProjectEngine = fs.existsSync(path.join(projectRoot, 'src', 'engine.py'));
     if (!hasBundledCore && !hasProjectEngine) {
       throw new Error(
-        `Could not find Local AI engine. Looked for bundled core at "${bundledCore}" and project engine at "${path.join(projectRoot, 'src', 'engine.py')}". ` +
-        `Set "localAi.projectRoot" in settings to your Local AI project folder.`
+        `Could not find Rit AI engine. Looked for bundled core at "${bundledCore}" and project engine at "${path.join(projectRoot, 'src', 'engine.py')}". ` +
+        `Set "ritai.projectRoot" in settings to your Rit AI project folder.`
       );
     }
 
@@ -271,7 +273,7 @@ export class BackendClient {
     let lastErr: unknown;
     while (Date.now() < deadline) {
       if (child.exitCode !== null) {
-        throw new Error(`Backend process exited early with code ${child.exitCode}. See "Local AI" output for details.`);
+        throw new Error(`Backend process exited early with code ${child.exitCode}. See "Rit AI" output for details.`);
       }
       try {
         if (await this.isHealthy()) {
@@ -637,6 +639,24 @@ export class BackendClient {
   async getProjectInfo(root?: string): Promise<Record<string, unknown>> {
     const params = root ? `?root=${encodeURIComponent(this.toBackendPath(root))}` : '';
     return (await this.request('GET', `/project/info${params}`)) as Record<string, unknown>;
+  }
+
+  async runAgent(
+    operation: string,
+    payload: Record<string, unknown> = {},
+    timeoutMs = this.config.requestTimeoutMs
+  ): Promise<AgentRunResult> {
+    return (await this.request('POST', '/agent/run', { operation, ...payload }, timeoutMs)) as AgentRunResult;
+  }
+
+  async applyAgentChanges(changes: FileChange[], projectRoot: string): Promise<{ ok: boolean; applied: string[]; count: number }> {
+    return (await this.request('POST', '/agent/apply-changes', {
+      changes: changes.map((c) => ({
+        path: this.config.useWsl ? winToWslPath(c.path) : c.path,
+        content: c.content,
+      })),
+      project_root: this.config.useWsl ? winToWslPath(projectRoot) : projectRoot,
+    }, 60000)) as { ok: boolean; applied: string[]; count: number };
   }
 
   async request(method: string, p: string, body?: unknown, timeoutMs = 30000): Promise<unknown> {

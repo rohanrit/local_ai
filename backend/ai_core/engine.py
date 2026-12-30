@@ -94,7 +94,7 @@ class LocalAIEngine:
             searched = [str(d) for d in self.model_dirs]
             raise FileNotFoundError(
                 f"Model file '{model_filename}' not found. Searched: {searched}. "
-                f"Add the model's folder in settings (Local AI: Model Directories) or place the file in a configured models folder."
+                f"Add the model's folder in settings (Rit AI: Model Directories) or place the file in a configured models folder."
             )
 
         if self.current_model_path == str(model_path) and self.model is not None:

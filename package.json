@@ -1,9 +1,9 @@
 {
-  "name": "local-ai-assistant",
-  "displayName": "Local AI Assistant",
-  "description": "Chat with and get coding help from your local AI models (llama.cpp) directly inside VS Code.",
-  "version": "0.1.0",
-  "publisher": "local-ai",
+  "name": "rit-ai-assistant",
+  "displayName": "Rit AI - Local AI Assistant",
+  "description": "Use locally installed AI models as autonomous assistant agents directly inside VS Code. 100% private, offline, no cloud.",
+  "version": "0.2.0",
+  "publisher": "rit-ai",
   "author": {
     "name": "Ritesh Rohan"
   },
@@ -19,203 +19,384 @@
   ],
   "keywords": [
     "local ai",
+    "coding agent",
     "llama",
     "gguf",
     "chat",
     "code assistant"
   ],
+  "icon": "Local_AI.png",
   "activationEvents": [
-    "onView:localAi.chatView",
-    "onCommand:localAi.openChat",
-    "onCommand:localAi.startBackend",
-    "onCommand:localAi.selectModel",
-    "onCommand:localAi.addModelDirectory",
-    "onCommand:localAi.setupEnvironment",
-    "onCommand:localAi.setupWsl",
-    "onCommand:localAi.explainSelection",
-    "onCommand:localAi.reviewSelection",
-    "onCommand:localAi.extractDocument",
-    "onCommand:localAi.attachImage",
-    "onCommand:localAi.openProjectBrowser"
+    "onView:ritai.chatView",
+    "onView:ritai.agentPanel",
+    "onView:ritai.agentTasks",
+    "onView:ritai.taskHistory",
+    "onCommand:ritai.openChat",
+    "onCommand:ritai.startBackend",
+    "onCommand:ritai.selectModel",
+    "onCommand:ritai.addModelDirectory",
+    "onCommand:ritai.setupEnvironment",
+    "onCommand:ritai.setupWsl",
+    "onCommand:ritai.explainSelection",
+    "onCommand:ritai.reviewSelection",
+    "onCommand:ritai.extractDocument",
+    "onCommand:ritai.attachImage",
+    "onCommand:ritai.openProjectBrowser",
+    "onCommand:ritai.generateCode",
+    "onCommand:ritai.refactorCode",
+    "onCommand:ritai.fixBugs",
+    "onCommand:ritai.generateTests",
+    "onCommand:ritai.generateDocumentation",
+    "onCommand:ritai.securityAnalysis",
+    "onCommand:ritai.performanceOptimization",
+    "onCommand:ritai.codeReview",
+    "onCommand:ritai.projectAnalysis",
+    "onCommand:ritai.toggleAgent",
+    "onCommand:ritai.configureAgentMode"
   ],
   "main": "./out/extension.js",
   "contributes": {
     "viewsContainers": {
       "activitybar": [
         {
-          "id": "local-ai",
-          "title": "Local AI",
-          "icon": "media/icon.svg"
+          "id": "ritai",
+          "title": "Rit AI",
+          "icon": "media/activity-icon.png"
         }
       ]
     },
     "views": {
-      "local-ai": [
+      "ritai": [
         {
           "type": "webview",
-          "id": "localAi.chatView",
-          "name": "Chat"
+          "id": "ritai.chatView",
+          "name": "Chat",
+          "icon": "$(comment-discussion)"
+        },
+        {
+          "type": "webview",
+          "id": "ritai.agentPanel",
+          "name": "Agent",
+          "icon": "$(sparkle)"
+        },
+        {
+          "type": "tree",
+          "id": "ritai.agentTasks",
+          "name": "Tasks",
+          "icon": "$(list-unordered)"
+        },
+        {
+          "type": "tree",
+          "id": "ritai.taskHistory",
+          "name": "History",
+          "icon": "$(history)"
         }
       ]
     },
     "commands": [
       {
-        "command": "localAi.openChat",
-        "title": "Local AI: Open Chat"
+        "command": "ritai.openChat",
+        "title": "Rit AI: Open Chat"
       },
       {
-        "command": "localAi.startBackend",
-        "title": "Local AI: Start Backend"
+        "command": "ritai.startBackend",
+        "title": "Rit AI: Start Backend"
       },
       {
-        "command": "localAi.stopBackend",
-        "title": "Local AI: Stop Backend"
+        "command": "ritai.stopBackend",
+        "title": "Rit AI: Stop Backend"
       },
       {
-        "command": "localAi.selectModel",
-        "title": "Local AI: Select / Load Model"
+        "command": "ritai.selectModel",
+        "title": "Rit AI: Select / Load Model"
       },
       {
-        "command": "localAi.refreshModels",
-        "title": "Local AI: Refresh Model List"
+        "command": "ritai.refreshModels",
+        "title": "Rit AI: Refresh Model List"
       },
       {
-        "command": "localAi.addModelDirectory",
-        "title": "Local AI: Add Model Folder"
+        "command": "ritai.addModelDirectory",
+        "title": "Rit AI: Add Model Folder"
       },
       {
-        "command": "localAi.setupEnvironment",
-        "title": "Local AI: Setup / Repair Environment"
+        "command": "ritai.setupEnvironment",
+        "title": "Rit AI: Setup / Repair Environment"
       },
       {
-        "command": "localAi.setupWsl",
-        "title": "Local AI: Setup WSL Fallback"
+        "command": "ritai.setupWsl",
+        "title": "Rit AI: Setup WSL Fallback"
       },
       {
-        "command": "localAi.attachFile",
-        "title": "Local AI: Attach File to Chat Context"
+        "command": "ritai.attachFile",
+        "title": "Rit AI: Attach File to Chat Context"
       },
       {
-        "command": "localAi.explainSelection",
-        "title": "Local AI: Explain Selection"
+        "command": "ritai.explainSelection",
+        "title": "Rit AI: Explain Selection"
       },
       {
-        "command": "localAi.reviewSelection",
-        "title": "Local AI: Review Selection"
+        "command": "ritai.reviewSelection",
+        "title": "Rit AI: Review Selection"
       },
       {
-        "command": "localAi.clearChat",
-        "title": "Local AI: Clear Chat",
+        "command": "ritai.clearChat",
+        "title": "Rit AI: Clear Chat",
         "icon": "$(trash)"
       },
       {
-        "command": "localAi.extractDocument",
-        "title": "Local AI: Extract Document & Attach (OCR)",
+        "command": "ritai.extractDocument",
+        "title": "Rit AI: Extract Document & Attach (OCR)",
         "icon": "$(file-pdf)"
       },
       {
-        "command": "localAi.attachImage",
-        "title": "Local AI: Attach Image (OCR & Process)",
+        "command": "ritai.attachImage",
+        "title": "Rit AI: Attach Image (OCR & Process)",
         "icon": "$(file-media)"
       },
       {
-        "command": "localAi.openProjectBrowser",
-        "title": "Local AI: Browse Project Files",
+        "command": "ritai.openProjectBrowser",
+        "title": "Rit AI: Browse Project Files",
         "icon": "$(folder-opened)"
+      },
+      {
+        "command": "ritai.generateCode",
+        "title": "Rit AI Agent: Generate Code",
+        "icon": "$(code)"
+      },
+      {
+        "command": "ritai.refactorCode",
+        "title": "Rit AI Agent: Refactor Code",
+        "icon": "$(sparkle)"
+      },
+      {
+        "command": "ritai.fixBugs",
+        "title": "Rit AI Agent: Find & Fix Bugs",
+        "icon": "$(bug)"
+      },
+      {
+        "command": "ritai.generateTests",
+        "title": "Rit AI Agent: Generate Tests",
+        "icon": "$(checklist)"
+      },
+      {
+        "command": "ritai.generateDocumentation",
+        "title": "Rit AI Agent: Generate Documentation",
+        "icon": "$(book)"
+      },
+      {
+        "command": "ritai.securityAnalysis",
+        "title": "Rit AI Agent: Security Analysis",
+        "icon": "$(shield)"
+      },
+      {
+        "command": "ritai.performanceOptimization",
+        "title": "Rit AI Agent: Performance Optimization",
+        "icon": "$(zap)"
+      },
+      {
+        "command": "ritai.codeReview",
+        "title": "Rit AI Agent: Code Review",
+        "icon": "$(eye)"
+      },
+      {
+        "command": "ritai.projectAnalysis",
+        "title": "Rit AI Agent: Project Analysis",
+        "icon": "$(project)"
+      },
+      {
+        "command": "ritai.toggleAgent",
+        "title": "Rit AI: Toggle Agent On / Off",
+        "icon": "$(circle-filled)"
+      },
+      {
+        "command": "ritai.configureAgentMode",
+        "title": "Rit AI: Configure Agent Mode"
+      },
+      {
+        "command": "ritai.undoLastChange",
+        "title": "Rit AI: Undo Last Agent Change",
+        "icon": "$(undo)"
       }
     ],
     "menus": {
       "editor/context": [
         {
-          "command": "localAi.explainSelection",
-          "when": "editorHasSelection",
-          "group": "localAi@1"
+          "command": "ritai.explainSelection",
+          "when": "editorHasSelection && ritai.enabled",
+          "group": "ritai@1"
         },
         {
-          "command": "localAi.reviewSelection",
-          "when": "editorHasSelection",
-          "group": "localAi@2"
+          "command": "ritai.reviewSelection",
+          "when": "editorHasSelection && ritai.enabled",
+          "group": "ritai@2"
         },
         {
-          "command": "localAi.extractDocument",
+          "command": "ritai.refactorCode",
+          "when": "editorHasSelection && ritai.enabled",
+          "group": "ritai@3"
+        },
+        {
+          "command": "ritai.fixBugs",
+          "when": "editorHasSelection && ritai.enabled",
+          "group": "ritai@4"
+        },
+        {
+          "command": "ritai.generateTests",
+          "when": "editorHasSelection && ritai.enabled",
+          "group": "ritai@5"
+        },
+        {
+          "command": "ritai.generateDocumentation",
+          "when": "editorHasSelection && ritai.enabled",
+          "group": "ritai@6"
+        },
+        {
+          "command": "ritai.securityAnalysis",
+          "when": "editorHasSelection && ritai.enabled",
+          "group": "ritai@7"
+        },
+        {
+          "command": "ritai.performanceOptimization",
+          "when": "editorHasSelection && ritai.enabled",
+          "group": "ritai@8"
+        },
+        {
+          "command": "ritai.extractDocument",
           "when": "resourceExtname =~ /\\.(pdf|docx?|txt|md|png|jpe?g|bmp|tiff?|webp)$/i",
-          "group": "localAi@3"
+          "group": "ritai@9"
         }
       ],
       "explorer/context": [
         {
-          "command": "localAi.extractDocument",
+          "command": "ritai.extractDocument",
           "when": "resourceExtname =~ /\\.(pdf|docx?|txt|md|png|jpe?g|bmp|tiff?|webp)$/i",
-          "group": "localAi@1"
+          "group": "ritai@1"
         },
         {
-          "command": "localAi.attachImage",
+          "command": "ritai.attachImage",
           "when": "resourceExtname =~ /\\.(png|jpe?g|bmp|tiff?|webp)$/i",
-          "group": "localAi@2"
+          "group": "ritai@2"
+        },
+        {
+          "command": "ritai.codeReview",
+          "when": "ritai.enabled",
+          "group": "ritai@3"
+        },
+        {
+          "command": "ritai.securityAnalysis",
+          "when": "ritai.enabled",
+          "group": "ritai@4"
         }
       ],
       "view/title": [
         {
-          "command": "localAi.openProjectBrowser",
-          "when": "view == localAi.chatView",
+          "command": "ritai.openProjectBrowser",
+          "when": "view == ritai.chatView",
           "group": "navigation"
         },
         {
-          "command": "localAi.attachFile",
-          "when": "view == localAi.chatView",
+          "command": "ritai.attachFile",
+          "when": "view == ritai.chatView",
+          "group": "navigation"
+        },
+        {
+          "command": "ritai.toggleAgent",
+          "when": "view == ritai.agentPanel",
+          "group": "navigation"
+        },
+        {
+          "command": "ritai.undoLastChange",
+          "when": "view == ritai.taskHistory",
           "group": "navigation"
         }
       ]
     },
     "configuration": {
-      "title": "Local AI Assistant",
+      "title": "Rit AI Agent",
       "properties": {
-        "localAi.pythonPath": {
+        "ritai.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Master on/off switch for the Rit AI coding agent."
+        },
+        "ritai.agentMode": {
+          "type": "string",
+          "enum": ["interactive", "auto", "manual"],
+          "default": "interactive",
+          "description": "Agent operation mode: interactive asks for approval once per session, auto applies changes after first approval, manual only suggests."
+        },
+        "ritai.autoFormatCode": {
+          "type": "boolean",
+          "default": true,
+          "description": "Auto-format files after the agent applies changes."
+        },
+        "ritai.confirmLargeChanges": {
+          "type": "boolean",
+          "default": true,
+          "description": "Always require explicit review for changes affecting more than 5 files or any deletion."
+        },
+        "ritai.enableSecurityChecks": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable security analysis capabilities."
+        },
+        "ritai.enablePerformanceOptimization": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable performance optimization suggestions."
+        },
+        "ritai.maxFilesPerOperation": {
+          "type": "number",
+          "default": 10,
+          "minimum": 1,
+          "description": "Maximum number of files a single agent operation may change."
+        },
+        "ritai.pythonPath": {
           "type": "string",
           "default": "python",
-          "description": "Python executable used to run the local AI backend (e.g. python, py, or an absolute path). Ignored when localAi.useWsl is true."
+          "description": "Python executable used to run the local AI backend (e.g. python, py, or an absolute path). Ignored when ritai.useWsl is true."
         },
-        "localAi.useWsl": {
+        "ritai.useWsl": {
           "type": "boolean",
           "default": false,
           "description": "Run the backend inside WSL (Linux) instead of Windows Python. Useful as a fallback when Windows blocks llama-cpp-python DLLs (e.g. Smart App Control / WinError 4551)."
         },
-        "localAi.wslDistro": {
+        "ritai.wslDistro": {
           "type": "string",
           "default": "Ubuntu",
-          "description": "WSL distro name to use when localAi.useWsl is true."
+          "description": "WSL distro name to use when ritai.useWsl is true."
         },
-        "localAi.wslPythonPath": {
+        "ritai.wslPythonPath": {
           "type": "string",
           "default": "~/ai-proj-venv/bin/python",
-          "description": "Python executable path inside WSL when localAi.useWsl is true."
+          "description": "Python executable path inside WSL when ritai.useWsl is true."
         },
-        "localAi.backendHost": {
+        "ritai.backendHost": {
           "type": "string",
           "default": "127.0.0.1",
           "description": "Host for the local AI backend server."
         },
-        "localAi.backendPort": {
+        "ritai.backendPort": {
           "type": "number",
           "default": 8765,
           "description": "Port for the local AI backend server."
         },
-        "localAi.autoStartBackend": {
+        "ritai.autoStartBackend": {
           "type": "boolean",
           "default": true,
           "description": "Automatically start the Python backend when the chat view is opened."
         },
-        "localAi.autoSetup": {
+        "ritai.autoSetup": {
           "type": "boolean",
           "default": true,
           "description": "On first run, automatically set up a managed Python environment (virtual environment + dependencies) for the extension."
         },
-        "localAi.projectRoot": {
+        "ritai.projectRoot": {
           "type": "string",
           "default": "",
-          "description": "Path to the Local AI project root (the folder containing src/engine.py). Defaults to the workspace folder."
+          "description": "Path to the Rit AI project root (the folder containing src/engine.py). Defaults to the workspace folder."
         },
-        "localAi.modelDirectories": {
+        "ritai.modelDirectories": {
           "type": "array",
           "items": {
             "type": "string"
@@ -223,24 +404,24 @@
           "default": [],
           "description": "Additional folders to scan for GGUF model files. Use this to keep heavy models on another drive/folder. The project's default models/ folder is always included."
         },
-        "localAi.downloadModelDirectory": {
+        "ritai.downloadModelDirectory": {
           "type": "string",
           "default": "",
           "description": "Folder where new models are downloaded. Leave empty to use the first configured model directory (or the project's models/ folder)."
         },
-        "localAi.maxTokens": {
+        "ritai.maxTokens": {
           "type": "number",
-          "default": 1024,
+          "default": 2048,
           "description": "Maximum tokens to generate per response."
         },
-        "localAi.temperature": {
+        "ritai.temperature": {
           "type": "number",
           "default": 0.2,
           "minimum": 0,
           "maximum": 2,
           "description": "Sampling temperature for generation."
         },
-        "localAi.requestTimeoutMs": {
+        "ritai.requestTimeoutMs": {
           "type": "number",
           "default": 300000,
           "description": "HTTP request timeout in milliseconds for chat requests."
