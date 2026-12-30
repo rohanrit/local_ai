@@ -1,0 +1,10 @@
+fastapi>=0.110.0
+uvicorn>=0.27.0
+pathspec>=0.11.0
+pymupdf>=1.24.0
+rapidocr-onnxruntime>=1.3.24
+numpy>=1.26.0,<2.0.0
+opencv-python>=4.8.1.78,<4.11.0
+# The backend also imports the project's LocalAIEngine and its dependencies.
+# Install the main project requirements from the project root as well:
+#   pip install -r ../requirements.txt

@@ -1,0 +1,16 @@
+.vscode/**
+.vscode-test/**
+src/**
+.gitignore
+**/*.map
+**/*.ts
+node_modules/**
+backend/__pycache__/**
+**/*.pyc
+.env
+*.vsix
+npm-debug.log*
+yarn-error.log*
+.eslintrc*
+tsconfig.json
+README.dev.md
