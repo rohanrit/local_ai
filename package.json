@@ -1,0 +1,263 @@
+{
+  "name": "local-ai-assistant",
+  "displayName": "Local AI Assistant",
+  "description": "Chat with and get coding help from your local AI models (llama.cpp) directly inside VS Code.",
+  "version": "0.1.0",
+  "publisher": "local-ai",
+  "author": {
+    "name": "Ritesh Rohan"
+  },
+  "private": true,
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "AI",
+    "Chat",
+    "Programming Languages"
+  ],
+  "keywords": [
+    "local ai",
+    "llama",
+    "gguf",
+    "chat",
+    "code assistant"
+  ],
+  "activationEvents": [
+    "onView:localAi.chatView",
+    "onCommand:localAi.openChat",
+    "onCommand:localAi.startBackend",
+    "onCommand:localAi.selectModel",
+    "onCommand:localAi.addModelDirectory",
+    "onCommand:localAi.setupEnvironment",
+    "onCommand:localAi.setupWsl",
+    "onCommand:localAi.explainSelection",
+    "onCommand:localAi.reviewSelection",
+    "onCommand:localAi.extractDocument",
+    "onCommand:localAi.attachImage",
+    "onCommand:localAi.openProjectBrowser"
+  ],
+  "main": "./out/extension.js",
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "local-ai",
+          "title": "Local AI",
+          "icon": "media/icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "local-ai": [
+        {
+          "type": "webview",
+          "id": "localAi.chatView",
+          "name": "Chat"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "localAi.openChat",
+        "title": "Local AI: Open Chat"
+      },
+      {
+        "command": "localAi.startBackend",
+        "title": "Local AI: Start Backend"
+      },
+      {
+        "command": "localAi.stopBackend",
+        "title": "Local AI: Stop Backend"
+      },
+      {
+        "command": "localAi.selectModel",
+        "title": "Local AI: Select / Load Model"
+      },
+      {
+        "command": "localAi.refreshModels",
+        "title": "Local AI: Refresh Model List"
+      },
+      {
+        "command": "localAi.addModelDirectory",
+        "title": "Local AI: Add Model Folder"
+      },
+      {
+        "command": "localAi.setupEnvironment",
+        "title": "Local AI: Setup / Repair Environment"
+      },
+      {
+        "command": "localAi.setupWsl",
+        "title": "Local AI: Setup WSL Fallback"
+      },
+      {
+        "command": "localAi.attachFile",
+        "title": "Local AI: Attach File to Chat Context"
+      },
+      {
+        "command": "localAi.explainSelection",
+        "title": "Local AI: Explain Selection"
+      },
+      {
+        "command": "localAi.reviewSelection",
+        "title": "Local AI: Review Selection"
+      },
+      {
+        "command": "localAi.clearChat",
+        "title": "Local AI: Clear Chat",
+        "icon": "$(trash)"
+      },
+      {
+        "command": "localAi.extractDocument",
+        "title": "Local AI: Extract Document & Attach (OCR)",
+        "icon": "$(file-pdf)"
+      },
+      {
+        "command": "localAi.attachImage",
+        "title": "Local AI: Attach Image (OCR & Process)",
+        "icon": "$(file-media)"
+      },
+      {
+        "command": "localAi.openProjectBrowser",
+        "title": "Local AI: Browse Project Files",
+        "icon": "$(folder-opened)"
+      }
+    ],
+    "menus": {
+      "editor/context": [
+        {
+          "command": "localAi.explainSelection",
+          "when": "editorHasSelection",
+          "group": "localAi@1"
+        },
+        {
+          "command": "localAi.reviewSelection",
+          "when": "editorHasSelection",
+          "group": "localAi@2"
+        },
+        {
+          "command": "localAi.extractDocument",
+          "when": "resourceExtname =~ /\\.(pdf|docx?|txt|md|png|jpe?g|bmp|tiff?|webp)$/i",
+          "group": "localAi@3"
+        }
+      ],
+      "explorer/context": [
+        {
+          "command": "localAi.extractDocument",
+          "when": "resourceExtname =~ /\\.(pdf|docx?|txt|md|png|jpe?g|bmp|tiff?|webp)$/i",
+          "group": "localAi@1"
+        },
+        {
+          "command": "localAi.attachImage",
+          "when": "resourceExtname =~ /\\.(png|jpe?g|bmp|tiff?|webp)$/i",
+          "group": "localAi@2"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "localAi.openProjectBrowser",
+          "when": "view == localAi.chatView",
+          "group": "navigation"
+        },
+        {
+          "command": "localAi.attachFile",
+          "when": "view == localAi.chatView",
+          "group": "navigation"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Local AI Assistant",
+      "properties": {
+        "localAi.pythonPath": {
+          "type": "string",
+          "default": "python",
+          "description": "Python executable used to run the local AI backend (e.g. python, py, or an absolute path). Ignored when localAi.useWsl is true."
+        },
+        "localAi.useWsl": {
+          "type": "boolean",
+          "default": false,
+          "description": "Run the backend inside WSL (Linux) instead of Windows Python. Useful as a fallback when Windows blocks llama-cpp-python DLLs (e.g. Smart App Control / WinError 4551)."
+        },
+        "localAi.wslDistro": {
+          "type": "string",
+          "default": "Ubuntu",
+          "description": "WSL distro name to use when localAi.useWsl is true."
+        },
+        "localAi.wslPythonPath": {
+          "type": "string",
+          "default": "~/ai-proj-venv/bin/python",
+          "description": "Python executable path inside WSL when localAi.useWsl is true."
+        },
+        "localAi.backendHost": {
+          "type": "string",
+          "default": "127.0.0.1",
+          "description": "Host for the local AI backend server."
+        },
+        "localAi.backendPort": {
+          "type": "number",
+          "default": 8765,
+          "description": "Port for the local AI backend server."
+        },
+        "localAi.autoStartBackend": {
+          "type": "boolean",
+          "default": true,
+          "description": "Automatically start the Python backend when the chat view is opened."
+        },
+        "localAi.autoSetup": {
+          "type": "boolean",
+          "default": true,
+          "description": "On first run, automatically set up a managed Python environment (virtual environment + dependencies) for the extension."
+        },
+        "localAi.projectRoot": {
+          "type": "string",
+          "default": "",
+          "description": "Path to the Local AI project root (the folder containing src/engine.py). Defaults to the workspace folder."
+        },
+        "localAi.modelDirectories": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Additional folders to scan for GGUF model files. Use this to keep heavy models on another drive/folder. The project's default models/ folder is always included."
+        },
+        "localAi.downloadModelDirectory": {
+          "type": "string",
+          "default": "",
+          "description": "Folder where new models are downloaded. Leave empty to use the first configured model directory (or the project's models/ folder)."
+        },
+        "localAi.maxTokens": {
+          "type": "number",
+          "default": 1024,
+          "description": "Maximum tokens to generate per response."
+        },
+        "localAi.temperature": {
+          "type": "number",
+          "default": 0.2,
+          "minimum": 0,
+          "maximum": 2,
+          "description": "Sampling temperature for generation."
+        },
+        "localAi.requestTimeoutMs": {
+          "type": "number",
+          "default": 300000,
+          "description": "HTTP request timeout in milliseconds for chat requests."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "vscode:prepublish": "npm run compile",
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./",
+    "lint": "echo \"No linter configured\"",
+    "package": "npx @vscode/vsce package"
+  },
+  "devDependencies": {
+    "@types/node": "^20.11.30",
+    "@types/vscode": "^1.85.0",
+    "typescript": "^5.4.5"
+  }
+}
