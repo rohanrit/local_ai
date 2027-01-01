@@ -7,6 +7,9 @@
   "author": {
     "name": "Ritesh Rohan"
   },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/rohanrit/local_ai.git"},
   "private": true,
   "license": "MIT",
   "engines": {
@@ -443,6 +446,6 @@
   "devDependencies": {
     "@types/node": "^20.19.43",
     "@types/vscode": "^1.85.0",
-    "typescript": "^5.4.5"
+    "typescript": "^7.1.2"
   }
 }
