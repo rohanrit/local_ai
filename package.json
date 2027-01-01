@@ -321,7 +321,11 @@
         },
         "ritai.agentMode": {
           "type": "string",
-          "enum": ["interactive", "auto", "manual"],
+          "enum": [
+            "interactive",
+            "auto",
+            "manual"
+          ],
           "default": "interactive",
           "description": "Agent operation mode: interactive asks for approval once per session, auto applies changes after first approval, manual only suggests."
         },
@@ -437,7 +441,7 @@
     "package": "npx @vscode/vsce package"
   },
   "devDependencies": {
-    "@types/node": "^20.11.30",
+    "@types/node": "^20.19.43",
     "@types/vscode": "^1.85.0",
     "typescript": "^5.4.5"
   }
