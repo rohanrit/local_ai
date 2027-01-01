@@ -9,6 +9,7 @@ import {
   ExtractedContent,
   ImageMetadata,
   ImageOperationResult,
+  ProjectFileContent,
   ProjectInfo,
   WebviewToExtensionMessage,
 } from './types';
@@ -16,7 +17,7 @@ import {
 const DOCUMENT_EXTS = new Set(['.pdf', '.docx', '.doc', '.txt', '.md', '.json', '.csv', '.log', '.xml',
   '.yaml', '.yml', '.html', '.css', '.js', '.ts', '.tsx', '.jsx', '.py', '.java', '.c', '.cpp', '.h',
   '.cs', '.go', '.rs', '.php', '.rb', '.sh', '.ps1', '.sql', '.toml', '.ini', '.cfg', '.bat', '.rtf', '.xlsx']);
-const IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.bmp', '.tif', '.tiff', '.webp']);
+const IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.bmp', '.tif', '.tiff', '.webp', '.gif', '.heic', '.avif', '.svg']);
 const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
 const MAX_CONTEXT_CHARS = 60000;
 
@@ -133,6 +134,21 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       case 'previewProjectFile':
         await this.previewProjectFile(msg.path);
         break;
+      case 'findFiles':
+        await this.findFiles(msg.pattern, msg.language, msg.maxResults);
+        break;
+      case 'readFilesBulk':
+        await this.readFilesBulk(msg.paths || []);
+        break;
+      case 'resolveFilesForTask':
+        await this.resolveFilesForTask(msg.task, msg.maxFiles, msg.language);
+        break;
+      case 'applyEditorChanges':
+        await this.applyEditorChanges(msg.changes || [], msg.preview);
+        break;
+      case 'setupGpu':
+        await vscode.commands.executeCommand('ritai.setupGPU');
+        break;
       default:
         break;
     }
@@ -210,8 +226,14 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     this.post({ type: 'modelStatus', state: 'loading', text: `Loading model: ${filename}...` });
     try {
       const res = await this.backend.loadModel(filename);
-      this.post({ type: 'modelStatus', state: 'ready', text: `Model loaded: ${res.currentModel}` });
+      const gpuNote = res.gpuActive
+        ? (res.activeGpuLayers === -1 || res.activeGpuLayers === 2147483647 ? ' | Full GPU' : ` | GPU layers: ${res.activeGpuLayers}`)
+        : ' | CPU';
+      this.post({ type: 'modelStatus', state: 'ready', text: `Model loaded: ${res.currentModel}${gpuNote}` });
       await this.pushStatus();
+      if (res.optimization && typeof res.optimization.reason === 'string' && !res.gpuActive) {
+        this.post({ type: 'info', text: `GPU status: ${res.optimization.reason}` });
+      }
       await this.pushModels();
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
@@ -567,6 +589,14 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   async previewProjectFile(filePath: string): Promise<void> {
     await this.ensureBackend();
     try {
+      // Prefer fast index read, fall back to project read
+      try {
+        const indexed = await this.backend.readIndexedFile(filePath);
+        this.post({ type: 'projectFilePreview', path: indexed.path, content: indexed.content.slice(0, 30000), language: indexed.language, lines: indexed.lines });
+        return;
+      } catch {
+        // fallback
+      }
       const res = await this.backend.readProjectFiles([filePath], this.getWorkspaceRoot());
       const file = res.files[0];
       if (!file) {
@@ -583,6 +613,167 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       this.post({ type: 'error', text: `Failed to preview file: ${message}` });
+    }
+  }
+
+  async findFiles(pattern?: string, language?: string, maxResults = 500): Promise<void> {
+    await this.ensureBackend();
+    try {
+      // ensure index exists
+      try { await this.backend.scanFileIndex(false); } catch { /* ignore */ }
+      const files = await this.backend.findIndexedFiles(pattern, language, maxResults);
+      this.post({ type: 'fileIndexResults', files, query: pattern || '' });
+      if (!files.length) {
+        this.post({ type: 'info', text: `No files found${pattern ? ` for "${pattern}"` : ''}.` });
+      }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      this.post({ type: 'error', text: `File search failed: ${message}` });
+    }
+  }
+
+  async readFilesBulk(paths: string[]): Promise<void> {
+    const cleaned = paths.map((p) => String(p || '').trim()).filter(Boolean);
+    if (!cleaned.length) {
+      this.post({ type: 'error', text: 'No files selected.' });
+      return;
+    }
+    await this.ensureBackend();
+    try {
+      const res = await this.backend.readIndexedFilesBulk(cleaned, 1000000);
+      if (!res.files.length) {
+        this.post({ type: 'error', text: 'No files could be read.' });
+        return;
+      }
+      this.attachedFile = {
+        name: `${res.files.length} project file(s)`,
+        path: res.files.map((f) => f.path).join(', '),
+        kind: 'project',
+        content: this.composeProjectContext(res.files),
+        metadata: { files: res.files, count: res.files.length },
+        status: 'ready',
+      };
+      this.pushAttachment();
+      const missingNote = res.missing?.length ? ` (${res.missing.length} missing)` : '';
+      this.post({ type: 'info', text: `Added ${res.files.length} file(s) to context${missingNote}.` });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      this.post({ type: 'error', text: `Failed to read files: ${message}` });
+    }
+  }
+
+  private composeProjectContext(files: ProjectFileContent[]): string {
+    const combined = files.map(
+      (f) => `# ${f.path} (${f.language || 'text'}, ${f.lines || 0} lines)\n\`\`\`${f.language || ''}\n${f.content}\n\`\`\``
+    ).join('\n\n');
+    return combined.length > MAX_CONTEXT_CHARS
+      ? combined.slice(0, MAX_CONTEXT_CHARS) + `\n\n[Project context truncated to ${MAX_CONTEXT_CHARS} characters]`
+      : combined;
+  }
+
+  async resolveFilesForTask(task: string, maxFiles = 20, language?: string): Promise<void> {
+    const t = String(task || '').trim();
+    if (!t) {
+      this.post({ type: 'error', text: 'Task description is required.' });
+      return;
+    }
+    await this.ensureBackend();
+    try {
+      try { await this.backend.scanFileIndex(false); } catch { /* ignore */ }
+      const res = await this.backend.resolveFilesForTask(t, maxFiles, language);
+      this.post({ type: 'filesResolvedForTask', files: res.files || [], keywords: res.keywords || [], task: t });
+      if (!res.files?.length) {
+        this.post({ type: 'info', text: 'No matching files found for the task.' });
+      }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      this.post({ type: 'error', text: `Failed to resolve files: ${message}` });
+    }
+  }
+
+  async applyEditorChanges(changes: import('./types').FileChange[], preview = false): Promise<void> {
+    if (!Array.isArray(changes) || changes.length === 0) {
+      this.post({ type: 'error', text: 'No changes to apply.' });
+      return;
+    }
+    try {
+      const workspaceRoot = this.getWorkspaceRoot();
+      if (!workspaceRoot) {
+        this.post({ type: 'error', text: 'No workspace folder open.' });
+        return;
+      }
+      if (preview) {
+        const confirm = await vscode.window.showWarningMessage(
+          `Apply ${changes.length} file change(s) from Rit AI?`,
+          { modal: true },
+          'Apply',
+          'Cancel'
+        );
+        if (confirm !== 'Apply') {
+          this.post({ type: 'editorChangesApplied', ok: false, applied: [], error: 'Cancelled by user.' });
+          return;
+        }
+      }
+
+      const edit = new vscode.WorkspaceEdit();
+      const applied: string[] = [];
+      for (const change of changes) {
+        const relOrAbs = String(change.path || '').trim();
+        if (!relOrAbs) continue;
+        const absPath = path.isAbsolute(relOrAbs) ? relOrAbs : path.join(workspaceRoot, relOrAbs);
+        const uri = vscode.Uri.file(absPath);
+        if (change.changeType === 'delete') {
+          edit.deleteFile(uri, { ignoreIfNotExists: true });
+          applied.push(relOrAbs);
+          continue;
+        }
+        const content = String(change.content ?? '');
+        try {
+          await vscode.workspace.fs.stat(uri);
+          // existing file: replace full content
+          const doc = await vscode.workspace.openTextDocument(uri);
+          const fullRange = new vscode.Range(
+            doc.positionAt(0),
+            doc.positionAt(doc.getText().length)
+          );
+          edit.replace(uri, fullRange, content);
+        } catch {
+          // new file
+          edit.createFile(uri, { overwrite: true, ignoreIfExists: false });
+          edit.insert(uri, new vscode.Position(0, 0), content);
+        }
+        applied.push(relOrAbs);
+      }
+
+      const ok = await vscode.workspace.applyEdit(edit);
+      if (!ok) {
+        this.post({ type: 'editorChangesApplied', ok: false, applied: [], error: 'VS Code rejected the edit.' });
+        return;
+      }
+
+      // Save modified docs and show the first changed file in editor
+      let firstDoc: vscode.TextDocument | undefined;
+      for (const change of changes) {
+        const relOrAbs = String(change.path || '').trim();
+        if (!relOrAbs || change.changeType === 'delete') continue;
+        const absPath = path.isAbsolute(relOrAbs) ? relOrAbs : path.join(workspaceRoot, relOrAbs);
+        const uri = vscode.Uri.file(absPath);
+        try {
+          const doc = await vscode.workspace.openTextDocument(uri);
+          await doc.save();
+          if (!firstDoc) firstDoc = doc;
+        } catch { /* ignore */ }
+      }
+      if (firstDoc) {
+        await vscode.window.showTextDocument(firstDoc, { preview: false });
+      }
+
+      this.post({ type: 'editorChangesApplied', ok: true, applied });
+      this.post({ type: 'info', text: `Applied ${applied.length} file change(s) in editor.` });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      this.post({ type: 'editorChangesApplied', ok: false, applied: [], error: message });
+      this.post({ type: 'error', text: `Failed to apply changes: ${message}` });
     }
   }
 
@@ -709,7 +900,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}'; img-src ${webview.cspSource} data: https:;" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <link href="${styleUri}" rel="stylesheet" />
-  <title>Rit AI Chat</title>
+  <title>Rit AI</title>
 </head>
 <body>
   <div class="app">
@@ -721,89 +912,144 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       <div class="subtitle" id="statusText">Connecting...</div>
     </header>
 
-    <section class="panel collapsible-model" id="modelPanel">
-      <button class="model-panel-header" id="modelPanelHeader" title="Toggle Model section" aria-expanded="true">
-        <span class="model-panel-title">Model</span>
-        <span class="model-panel-chevron" id="modelPanelChevron">&#9662;</span>
-      </button>
-      <div class="model-panel-body" id="modelPanelBody">
-        <div class="row">
-          <label class="label" for="modelSelect">Loaded / Local Model</label>
-          <div class="row-inline">
-            <select id="modelSelect" class="select">
-              <option value="">No models found</option>
-            </select>
-            <button id="loadModelBtn" class="btn secondary" title="Load selected model">Load</button>
+    <nav class="tab-bar" id="tabBar">
+      <button class="tab-btn active" data-tab="chat">Chat</button>
+      <button class="tab-btn" data-tab="agent">Agent</button>
+      <button class="tab-btn" data-tab="tasks">Tasks</button>
+      <button class="tab-btn" data-tab="history">History</button>
+      <button class="tab-btn" data-tab="models">Models</button>
+    </nav>
+
+    <section class="tab-content active" id="tab-chat">
+      <main id="messages" class="messages" aria-live="polite">
+        <div class="empty" id="emptyState">
+          <div class="empty-title">Chat with your local model</div>
+          <div class="empty-hint">Ask a question, attach files/images, or use Agent to auto-find and edit project files.</div>
+        </div>
+      </main>
+
+      <footer class="composer">
+        <div class="attachment-card" id="attachmentCard" style="display:none;">
+          <div class="attachment-header">
+            <span class="attachment-title" id="attachmentTitle"></span>
+            <button id="removeAttachmentBtn" class="btn icon" title="Remove attachment">&#10005;</button>
+          </div>
+          <div class="attachment-progress" id="attachmentProgress" style="display:none;">
+            <div class="progress-bar"><div class="progress-fill" id="extractionProgressFill"></div></div>
+            <div class="progress-text" id="extractionProgressText"></div>
+            <button id="cancelExtractionBtn" class="btn danger" title="Cancel extraction">Cancel</button>
+          </div>
+          <div class="attachment-preview" id="attachmentPreview" style="display:none;">
+            <img id="attachmentThumb" alt="Image preview" />
+            <div class="image-actions" id="imageActions">
+              <button id="imgCompressBtn" class="btn secondary" title="Compress image for LLM context">Compress</button>
+              <button id="imgResizeBtn" class="btn secondary" title="Resize image">Resize</button>
+              <button id="imgConvertBtn" class="btn secondary" title="Convert image format">Convert</button>
+            </div>
+          </div>
+          <div class="attachment-meta" id="attachmentMeta"></div>
+          <div class="attachment-ocr" id="attachmentOcr" style="display:none;"></div>
+        </div>
+        <div class="composer-row">
+          <textarea id="input" class="input" rows="3" placeholder="Ask something... (Ctrl+Enter to send)"></textarea>
+        </div>
+        <div class="composer-actions">
+          <div class="left-actions">
+            <button id="attachBtn" class="btn secondary" title="Attach a document or file for context">Attach</button>
+            <button id="imageBtn" class="btn secondary" title="Attach an image (OCR + processing)">Image</button>
+            <button id="projectBtn" class="btn secondary" title="Browse/search project files">Project</button>
+          </div>
+          <div class="right-actions">
+            <button id="stopBtn" class="btn danger" title="Stop generation" style="display:none;">Stop</button>
+            <button id="sendBtn" class="btn primary" title="Send (Ctrl+Enter)">Send</button>
           </div>
         </div>
-        <div class="row">
-          <label class="label" for="downloadSelect">Download</label>
-          <div class="row-inline">
-            <select id="downloadSelect" class="select">
-              <option value="">Loading catalog...</option>
-            </select>
-            <button id="downloadBtn" class="btn secondary" title="Download selected model">Get</button>
-          </div>
-          <div class="progress-wrap" id="downloadProgressWrap" aria-hidden="true">
-            <div class="progress-bar"><div class="progress-fill" id="downloadProgressFill"></div></div>
-            <div class="progress-text" id="downloadProgressText"></div>
-          </div>
+      </footer>
+    </section>
+
+    <section class="tab-content" id="tab-agent" style="display:none;">
+      <div class="panel agent-panel">
+        <div class="panel-title-row">Agent Mode (project-aware)</div>
+        <div class="hint">Describe a task. Rit AI will find relevant files automatically (no manual selection), load them into context, and help apply edits in the editor.</div>
+        <label class="label" for="agentTaskInput">Task</label>
+        <textarea id="agentTaskInput" class="input" rows="4" placeholder="e.g. Fix the bug in chat streaming and update error handling"></textarea>
+        <div class="row-inline agent-actions">
+          <button id="agentResolveBtn" class="btn secondary" title="Find relevant files for this task">Find Files</button>
+          <button id="agentLoadBtn" class="btn secondary" title="Load resolved files into chat context">Load Files</button>
+          <button id="agentRunBtn" class="btn primary" title="Send task with loaded context to model">Run Agent</button>
         </div>
-        <div class="toolbar">
-          <button id="refreshBtn" class="btn ghost" title="Refresh models and status">Refresh</button>
-          <button id="addModelDirBtn" class="btn ghost" title="Add a folder containing GGUF models (e.g. another drive)">Add Model Folder</button>
-          <button id="settingsBtn" class="btn ghost" title="Open extension settings">Settings</button>
-          <button id="clearBtn" class="btn ghost" title="Clear chat">Clear</button>
+        <div class="row-inline agent-actions">
+          <button id="agentApplyBtn" class="btn secondary" title="Apply code blocks from latest assistant response to editor">Apply Last Code to Editor</button>
+          <button id="agentClearResolvedBtn" class="btn ghost" title="Clear resolved file list">Clear</button>
         </div>
-        <div class="model-dirs" id="modelDirsText" title="Configured model folders"></div>
-        <div class="model-status" id="modelStatusText" title="Model loading status">No model loaded</div>
+        <div class="label">Resolved files</div>
+        <div id="agentResolvedFiles" class="file-list">No files resolved yet.</div>
+        <div class="label">Agent notes</div>
+        <div id="agentNotes" class="agent-notes">Ready.</div>
       </div>
     </section>
 
-    <main id="messages" class="messages" aria-live="polite">
-      <div class="empty" id="emptyState">
-        <div class="empty-title">Chat with your local model</div>
-        <div class="empty-hint">Ask a question, attach a document/image for OCR, or browse project files for context.</div>
+    <section class="tab-content" id="tab-tasks" style="display:none;">
+      <div class="panel">
+        <div class="panel-title-row">Tasks</div>
+        <div class="hint">Active and recent agent tasks. Use the Agent tab to start a project-wide task without manual file selection.</div>
+        <div id="tasksList" class="file-list">No tasks started yet.</div>
       </div>
-    </main>
+    </section>
 
-    <footer class="composer">
-      <div class="attachment-card" id="attachmentCard" style="display:none;">
-        <div class="attachment-header">
-          <span class="attachment-title" id="attachmentTitle"></span>
-          <button id="removeAttachmentBtn" class="btn icon" title="Remove attachment">&#10005;</button>
-        </div>
-        <div class="attachment-progress" id="attachmentProgress" style="display:none;">
-          <div class="progress-bar"><div class="progress-fill" id="extractionProgressFill"></div></div>
-          <div class="progress-text" id="extractionProgressText"></div>
-          <button id="cancelExtractionBtn" class="btn danger" title="Cancel extraction">Cancel</button>
-        </div>
-        <div class="attachment-preview" id="attachmentPreview" style="display:none;">
-          <img id="attachmentThumb" alt="Image preview" />
-          <div class="image-actions" id="imageActions">
-            <button id="imgCompressBtn" class="btn secondary" title="Compress image for LLM context">Compress</button>
-            <button id="imgResizeBtn" class="btn secondary" title="Resize image">Resize</button>
-            <button id="imgConvertBtn" class="btn secondary" title="Convert image format">Convert</button>
+    <section class="tab-content" id="tab-history" style="display:none;">
+      <div class="panel">
+        <div class="panel-title-row">History / Applied Changes</div>
+        <div class="hint">Recent editor changes applied by Rit AI in this session.</div>
+        <div id="historyList" class="file-list">No changes applied yet.</div>
+      </div>
+    </section>
+
+    <section class="tab-content" id="tab-models" style="display:none;">
+      <section class="panel collapsible-model" id="modelPanel">
+        <button class="model-panel-header" id="modelPanelHeader" title="Toggle Model section" aria-expanded="true">
+          <span class="model-panel-title">Model</span>
+          <span class="model-panel-chevron" id="modelPanelChevron">&#9662;</span>
+        </button>
+        <div class="model-panel-body" id="modelPanelBody">
+          <div class="row">
+            <label class="label" for="modelSelect">Loaded / Local Model</label>
+            <div class="row-inline">
+              <select id="modelSelect" class="select">
+                <option value="">No models found</option>
+              </select>
+              <button id="loadModelBtn" class="btn secondary" title="Load selected model">Load</button>
+            </div>
           </div>
+          <div class="row">
+            <label class="label" for="downloadSelect">Download</label>
+            <div class="row-inline">
+              <select id="downloadSelect" class="select">
+                <option value="">Loading catalog...</option>
+              </select>
+              <button id="downloadBtn" class="btn secondary" title="Download selected model">Get</button>
+            </div>
+            <div class="progress-wrap" id="downloadProgressWrap" aria-hidden="true">
+              <div class="progress-bar"><div class="progress-fill" id="downloadProgressFill"></div></div>
+              <div class="progress-text" id="downloadProgressText"></div>
+            </div>
+          </div>
+          <div class="toolbar">
+            <button id="refreshBtn" class="btn ghost" title="Refresh models and status">Refresh</button>
+            <button id="addModelDirBtn" class="btn ghost" title="Add a folder containing GGUF models (e.g. another drive)">Add Model Folder</button>
+            <button id="setupGpuBtn" class="btn primary" title="Install CUDA GPU-enabled llama-cpp runtime for full GPU inference">Setup Full GPU</button>
+            <button id="settingsBtn" class="btn ghost" title="Open extension settings">Settings</button>
+            <button id="clearBtn" class="btn ghost" title="Clear chat">Clear</button>
+          </div>
+          <div class="model-dirs" id="modelDirsText" title="Configured model folders"></div>
+          <div class="model-status" id="modelStatusText" title="Model loading status">No model loaded</div>
         </div>
-        <div class="attachment-meta" id="attachmentMeta"></div>
-        <div class="attachment-ocr" id="attachmentOcr" style="display:none;"></div>
+      </section>
+      <div class="panel">
+        <div class="panel-title-row">Performance Tips</div>
+        <div class="hint">For top speed: use a quantized GGUF (Q4_K_M/Q5_K_M), keep context small, enable GPU layers in llama-cpp build, and use SSD for model files. This extension auto-indexes project files for fast lookup.</div>
       </div>
-      <div class="composer-row">
-        <textarea id="input" class="input" rows="3" placeholder="Ask something... (Ctrl+Enter to send)"></textarea>
-      </div>
-      <div class="composer-actions">
-        <div class="left-actions">
-          <button id="attachBtn" class="btn secondary" title="Attach a document or file for context">Attach</button>
-          <button id="imageBtn" class="btn secondary" title="Attach an image (OCR + processing)">Image</button>
-          <button id="projectBtn" class="btn secondary" title="Browse project files for context">Project</button>
-        </div>
-        <div class="right-actions">
-          <button id="stopBtn" class="btn danger" title="Stop generation" style="display:none;">Stop</button>
-          <button id="sendBtn" class="btn primary" title="Send (Ctrl+Enter)">Send</button>
-        </div>
-      </div>
-    </footer>
+    </section>
   </div>
 
   <div class="overlay" id="projectOverlay" style="display:none;">

@@ -110,12 +110,13 @@ RECOMMENDED_MODELS = {
 }
 
 def get_local_models(extra_dirs=None):
-    """Return a sorted list of locally downloaded .gguf models across configured directories."""
+    """Return a sorted list of locally downloaded .gguf models across configured directories (recursive search)."""
     names = set()
     for d in get_model_dirs(extra_dirs):
         if not d.exists():
             continue
-        for p in d.glob("*.gguf"):
+        # Search recursively for .gguf files in the directory and subdirectories
+        for p in d.rglob("*.gguf"):
             if "mmproj" not in p.name.lower():
                 names.add(p.name)
     return sorted(names)

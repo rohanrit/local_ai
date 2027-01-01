@@ -9,7 +9,8 @@
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/rohanrit/local_ai.git"},
+    "url": "https://github.com/rohanrit/local_ai.git"
+  },
   "private": true,
   "license": "MIT",
   "engines": {
@@ -32,8 +33,6 @@
   "activationEvents": [
     "onView:ritai.chatView",
     "onView:ritai.agentPanel",
-    "onView:ritai.agentTasks",
-    "onView:ritai.taskHistory",
     "onCommand:ritai.openChat",
     "onCommand:ritai.startBackend",
     "onCommand:ritai.selectModel",
@@ -73,26 +72,14 @@
         {
           "type": "webview",
           "id": "ritai.chatView",
-          "name": "Chat",
-          "icon": "$(comment-discussion)"
+          "name": "Rit AI",
+          "icon": "$(sparkle)"
         },
         {
           "type": "webview",
           "id": "ritai.agentPanel",
           "name": "Agent",
           "icon": "$(sparkle)"
-        },
-        {
-          "type": "tree",
-          "id": "ritai.agentTasks",
-          "name": "Tasks",
-          "icon": "$(list-unordered)"
-        },
-        {
-          "type": "tree",
-          "id": "ritai.taskHistory",
-          "name": "History",
-          "icon": "$(history)"
         }
       ]
     },
@@ -219,6 +206,26 @@
         "command": "ritai.undoLastChange",
         "title": "Rit AI: Undo Last Agent Change",
         "icon": "$(undo)"
+      },
+      {
+        "command": "ritai.triggerInlineSuggestion",
+        "title": "Rit AI: Trigger Inline Suggestion"
+      },
+      {
+        "command": "ritai.explainAtLine",
+        "title": "Rit AI: Explain at Line"
+      },
+      {
+        "command": "ritai.fixAtLine",
+        "title": "Rit AI: Fix at Line"
+      },
+      {
+        "command": "ritai.applyEditorChanges",
+        "title": "Rit AI: Apply Last Code to Editor"
+      },
+      {
+        "command": "ritai.setupGPU",
+        "title": "Rit AI: Setup Full GPU Acceleration"
       }
     ],
     "menus": {
@@ -305,11 +312,6 @@
         {
           "command": "ritai.toggleAgent",
           "when": "view == ritai.agentPanel",
-          "group": "navigation"
-        },
-        {
-          "command": "ritai.undoLastChange",
-          "when": "view == ritai.taskHistory",
           "group": "navigation"
         }
       ]
@@ -432,6 +434,43 @@
           "type": "number",
           "default": 300000,
           "description": "HTTP request timeout in milliseconds for chat requests."
+        },
+        "ritai.enableEditorIntegration": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable native VS Code inline completions, CodeLens and Code Actions."
+        },
+        "ritai.inlineSuggestionMode": {
+          "type": "string",
+          "enum": [
+            "aggressive",
+            "conservative",
+            "off"
+          ],
+          "default": "aggressive",
+          "description": "Inline suggestions: automatic as you type (aggressive), on-demand via command (conservative), or disabled."
+        },
+        "ritai.enableGPU": {
+          "type": "boolean",
+          "default": true,
+          "description": "Auto-detect NVIDIA/AMD/Metal GPU and offload llama.cpp layers when available."
+        },
+        "ritai.gpuLayers": {
+          "type": "number",
+          "default": -1,
+          "minimum": -1,
+          "description": "Number of GPU layers (-1 = auto/offload all, 0 = CPU only)."
+        },
+        "ritai.contextWindow": {
+          "type": "number",
+          "default": 4096,
+          "minimum": 512,
+          "description": "Model context window in tokens. Smaller is faster; larger allows more project context."
+        },
+        "ritai.autoSetupGpu": {
+          "type": "boolean",
+          "default": true,
+          "description": "Automatically install a CUDA/metal-enabled llama-cpp-python runtime when a GPU is detected but the installed runtime is CPU-only."
         }
       }
     }

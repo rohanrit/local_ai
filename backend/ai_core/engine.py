@@ -33,6 +33,8 @@ class LocalAIEngine:
         # document fits inside the context window alongside history/response.
         # Recalculated precisely once a model is loaded (see load_model).
         self.max_prompt_chars = int(os.getenv("MAX_PROMPT_CHARS", "8000"))
+        self.last_optimization: dict = {}
+        self.active_gpu_layers: int = 0
         self.model_dirs = self._resolve_model_dirs()
 
     def _resolve_model_dirs(self, extra=None):
@@ -78,14 +80,25 @@ class LocalAIEngine:
         # If an absolute path was given but doesn't exist, surface a clear error later
         if candidate.is_absolute():
             return candidate
+        # First try exact match in model_dirs
         for d in self.model_dirs:
             p = d / model_filename
             if p.exists():
                 return p
+        # Then search recursively through model_dirs for the filename
+        for d in self.model_dirs:
+            if not d.is_dir():
+                continue
+            try:
+                for p in d.rglob(model_filename):
+                    if p.is_file():
+                        return p
+            except (OSError, PermissionError):
+                continue
         # Fallback to default location (for clearer error)
         return (self.model_dirs[0] if self.model_dirs else MODELS_DIR) / model_filename
 
-    def load_model(self, model_filename, n_ctx=4096, n_threads=4):
+    def load_model(self, model_filename, n_ctx=4096, n_threads=4, gpu_layers=None):
         if not LLAMA_AVAILABLE:
             raise ImportError("llama-cpp-python is not installed. Please run 'pip install -r requirements.txt'.")
 
@@ -97,8 +110,26 @@ class LocalAIEngine:
                 f"Add the model's folder in settings (Rit AI: Model Directories) or place the file in a configured models folder."
             )
 
-        if self.current_model_path == str(model_path) and self.model is not None:
-            return  # Already loaded
+        # Determine requested GPU layers before the "already loaded" check so
+        # changing GPU settings reloads the model with the new offload config.
+        os.environ["RITAI_MODEL_NAME"] = str(model_filename)
+        try:
+            from ai_core.model_optimizer import get_recommended_settings
+            opt = get_recommended_settings()
+        except Exception as e:
+            opt = {"n_gpu_layers": 0, "n_batch": 512, "reason": f"Optimizer unavailable: {e}", "gpu": {"available": False}}
+        if gpu_layers is not None:
+            try:
+                gl = int(gpu_layers)
+                opt["n_gpu_layers"] = -1 if gl < 0 else gl
+                opt["reason"] = f"GPU layers requested from extension: {opt['n_gpu_layers']}"
+            except Exception:
+                pass
+
+        requested_layers = int(opt.get("n_gpu_layers", 0) or 0)
+        if (self.current_model_path == str(model_path) and self.model is not None
+                and int(getattr(self, "active_gpu_layers", 0) or 0) == requested_layers):
+            return  # Already loaded with the same GPU configuration
 
         # Unload previous model if any
         if self.model is not None:
@@ -111,6 +142,12 @@ class LocalAIEngine:
         fname_lower = model_filename.lower()
         if "moondream" in fname_lower or "tinyllama" in fname_lower:
             n_ctx = min(n_ctx, 2048)
+        try:
+            env_ctx = int(os.getenv("RITAI_N_CTX", "0"))
+            if env_ctx >= 512:
+                n_ctx = env_ctx
+        except Exception:
+            pass
 
         mmproj_path = None
         if "moondream" in fname_lower:
@@ -137,14 +174,56 @@ class LocalAIEngine:
                 self.chat_handler = None
                 self.has_mmproj = False
 
-        # Load model with context window and multimodal handler if available
-        self.model = Llama(
-            model_path=str(model_path),
-            chat_handler=self.chat_handler,
-            n_ctx=n_ctx,
-            n_threads=n_threads,
-            verbose=False
-        )
+        # Adaptive full-GPU optimization with progressive OOM fallback.
+        llama_kwargs: dict = {
+            "model_path": str(model_path),
+            "chat_handler": self.chat_handler,
+            "n_ctx": n_ctx,
+            "n_threads": n_threads,
+            "n_batch": int(opt.get("n_batch", 512)),
+            "verbose": False,
+        }
+        if requested_layers != 0:
+            # Try full offload first, then progressively fewer layers on VRAM OOM.
+            layers_to_try = [requested_layers]
+            if requested_layers == -1:
+                layers_to_try.extend([32, 16, 8])
+            layers_to_try.append(0)
+            last_err = None
+            for layers in layers_to_try:
+                attempt = dict(llama_kwargs)
+                attempt["n_gpu_layers"] = 0x7FFFFFFF if layers == -1 else layers
+                try:
+                    self.model = Llama(**attempt)
+                    self.active_gpu_layers = layers
+                    opt["active_gpu_layers"] = layers
+                    opt["gpuActive"] = layers != 0
+                    opt["fullGpuOffload"] = layers == -1
+                    if layers == 0 and requested_layers != 0:
+                        opt["reason"] = (
+                            "GPU offload failed (likely VRAM OOM or CPU-only llama-cpp build); fell back to CPU. "
+                            + (str(last_err)[:300] if last_err else "")
+                        )
+                    break
+                except Exception as e:
+                    last_err = e
+                    # Non-OOM errors (e.g. DLL blocked) won't be fixed by fewer layers; stop early.
+                    msg = str(e).lower()
+                    if "4551" in msg or "application control" in msg or "failed to load shared library" in msg:
+                        opt["reason"] = f"GPU/llama.dll blocked: {e}"
+                        raise
+                    if layers == 0:
+                        raise
+            else:
+                raise last_err or RuntimeError("Failed to load model.")
+        else:
+            self.model = Llama(**llama_kwargs, n_gpu_layers=0)
+            self.active_gpu_layers = 0
+            opt["active_gpu_layers"] = 0
+            opt["gpuActive"] = False
+            opt["fullGpuOffload"] = False
+
+        self.last_optimization = opt
         self.current_model_path = str(model_path)
 
         # Derive a safe per-message character budget from the *actual* context

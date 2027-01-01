@@ -18,6 +18,8 @@ export interface BackendStatus {
   hasMmproj: boolean;
   projectRoot?: string;
   engineError?: string | null;
+  fileIndexReady?: boolean;
+  fileIndexFiles?: number;
 }
 
 export interface ChatMessage {
@@ -142,6 +144,13 @@ export interface AttachmentDetails {
   status?: 'extracting' | 'ready' | 'error';
 }
 
+export interface IndexedFile {
+  path: string;
+  size?: number;
+  language?: string;
+  score?: number;
+}
+
 export type WebviewToExtensionMessage =
   | { type: 'ready' }
   | { type: 'sendMessage'; text: string }
@@ -162,7 +171,13 @@ export type WebviewToExtensionMessage =
   | { type: 'toggleProjectPanel' }
   | { type: 'readProjectFiles'; paths: string[] }
   | { type: 'previewProjectFile'; path: string }
-  | { type: 'closeProjectPanel' };
+  | { type: 'closeProjectPanel' }
+  | { type: 'findFiles'; pattern?: string; language?: string; maxResults?: number }
+  | { type: 'readFilesBulk'; paths: string[] }
+  | { type: 'resolveFilesForTask'; task: string; maxFiles?: number; language?: string }
+  | { type: 'applyEditorChanges'; changes: FileChange[]; preview?: boolean }
+  | { type: 'setupGpu' }
+  | { type: 'setActiveTab'; tab: 'chat' | 'agent' | 'tasks' | 'history' | 'models' | 'settings' };
 
 // --- Rit AI Coding Agent ---------------------------------------------------
 
@@ -224,4 +239,7 @@ export type ExtensionToWebviewMessage =
   | { type: 'projectTree'; tree: ProjectInfo }
   | { type: 'projectFiles'; files: ProjectFileContent[]; errors?: Array<{ path: string; error: string }>; total_tokens_estimate?: number }
   | { type: 'projectFilePreview'; path: string; content: string; language?: string; lines?: number }
-  | { type: 'agentResult'; operation: string; response: string; appliedFiles?: string[] };
+  | { type: 'agentResult'; operation: string; response: string; appliedFiles?: string[] }
+  | { type: 'fileIndexResults'; files: IndexedFile[]; query?: string }
+  | { type: 'filesResolvedForTask'; files: IndexedFile[]; keywords?: string[]; task?: string }
+  | { type: 'editorChangesApplied'; ok: boolean; applied: string[]; error?: string };

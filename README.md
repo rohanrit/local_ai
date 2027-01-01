@@ -85,6 +85,11 @@ npm install
 npm run compile
 ```
 
+```powershell
+npm run vscode:prepublish
+npm run package
+```
+
 3. Press `F5` (Run Extension) to launch an Extension Development Host.
 
 ## Configuration

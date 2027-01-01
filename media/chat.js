@@ -1,4 +1,4 @@
-(function () {
+﻿(function () {
   const vscode = acquireVsCodeApi();
 
   /** @type {{role:'user'|'assistant', content:string, el:HTMLElement} | null} */
@@ -96,6 +96,7 @@
   function post(msg) {
     vscode.postMessage(msg);
   }
+  window.__ritaiPost = post;
 
   function escapeHtml(str) {
     return String(str)
@@ -294,7 +295,7 @@
     const meta = details.metadata || {};
     const chips = [];
     if (details.kind === 'image') {
-      if (meta.dimensions) chips.push(`${meta.dimensions.width} × ${meta.dimensions.height}`);
+      if (meta.dimensions) chips.push(`${meta.dimensions.width} Ã— ${meta.dimensions.height}`);
       if (meta.file_size_kb) chips.push(`${meta.file_size_kb} KB`);
       if (meta.format) chips.push(meta.format);
       if (meta.estimated_tokens) chips.push(`~${meta.estimated_tokens} tokens`);
@@ -310,7 +311,7 @@
     }
     if (details.content && details.kind !== 'image') {
       const preview = details.content.slice(0, 260).replace(/\s+/g, ' ').trim();
-      el.attachmentMeta.innerHTML = chips.length ? `<div class="chips">${chips.map(c => `<span class="chip">${escapeHtml(c)}</span>`).join('')}</div><div class="doc-snippet">${escapeHtml(preview)}${details.content.length > 260 ? '…' : ''}</div>` : '';
+      el.attachmentMeta.innerHTML = chips.length ? `<div class="chips">${chips.map(c => `<span class="chip">${escapeHtml(c)}</span>`).join('')}</div><div class="doc-snippet">${escapeHtml(preview)}${details.content.length > 260 ? 'â€¦' : ''}</div>` : '';
     } else {
       el.attachmentMeta.innerHTML = chips.length ? `<div class="chips">${chips.map(c => `<span class="chip">${escapeHtml(c)}</span>`).join('')}</div>` : '';
     }
@@ -318,7 +319,7 @@
     const ocrText = details.ocrText || (details.kind === 'image' && meta.ocr_text);
     if (ocrText) {
       el.attachmentOcr.style.display = 'block';
-      el.attachmentOcr.innerHTML = `<div class="ocr-label">${icon('eye', 11)} OCR text</div><div class="ocr-body">${escapeHtml(ocrText.slice(0, 500))}${ocrText.length > 500 ? '…' : ''}</div>`;
+      el.attachmentOcr.innerHTML = `<div class="ocr-label">${icon('eye', 11)} OCR text</div><div class="ocr-body">${escapeHtml(ocrText.slice(0, 500))}${ocrText.length > 500 ? 'â€¦' : ''}</div>`;
     } else {
       el.attachmentOcr.style.display = 'none';
       el.attachmentOcr.textContent = '';
@@ -646,7 +647,7 @@
         if (msg.speed) parts.push(msg.speed);
         if (msg.eta) parts.push(`ETA ${msg.eta}`);
         if (msg.status) parts.push(msg.status);
-        el.downloadProgressText.textContent = parts.join(' · ');
+        el.downloadProgressText.textContent = parts.join(' Â· ');
         break;
       }
       case 'downloadDone':
@@ -681,7 +682,7 @@
         const pct = Math.max(0, Math.min(100, Number(msg.percent || 0)));
         el.attachmentProgress.style.display = 'flex';
         el.extractionProgressFill.style.width = pct.toFixed(1) + '%';
-        el.extractionProgressText.textContent = `${pct.toFixed(0)}% · ${msg.stage || 'processing'}`;
+        el.extractionProgressText.textContent = `${pct.toFixed(0)}% Â· ${msg.stage || 'processing'}`;
         break;
       }
       case 'imageOperationDone':
@@ -704,9 +705,205 @@
         break;
       case 'projectFilePreview':
         el.filePreviewTitle.textContent = msg.path;
-        el.filePreviewInfo.textContent = `${msg.lines || 0} lines · ${msg.language || 'text'}`;
+        el.filePreviewInfo.textContent = `${msg.lines || 0} lines Â· ${msg.language || 'text'}`;
         el.filePreviewCode.textContent = msg.content || '';
         el.filePreviewOverlay.style.display = 'flex';
+        break;
+      default:
+        break;
+    }
+  });
+
+  // Unified tabs / agent elements
+  const tabButtons = Array.from(document.querySelectorAll('.tab-btn[data-tab]'));
+  const tabPanels = {
+    chat: document.getElementById('tab-chat'),
+    agent: document.getElementById('tab-agent'),
+    tasks: document.getElementById('tab-tasks'),
+    history: document.getElementById('tab-history'),
+    models: document.getElementById('tab-models'),
+  };
+  const agentEl = {
+    tasksList: document.getElementById('tasksList'),
+    taskInput: document.getElementById('agentTaskInput'),
+    resolveBtn: document.getElementById('agentResolveBtn'),
+    loadBtn: document.getElementById('agentLoadBtn'),
+    runBtn: document.getElementById('agentRunBtn'),
+    applyBtn: document.getElementById('agentApplyBtn'),
+    clearResolvedBtn: document.getElementById('agentClearResolvedBtn'),
+    resolvedFiles: document.getElementById('agentResolvedFiles'),
+    notes: document.getElementById('agentNotes'),
+    historyList: document.getElementById('historyList'),
+  };
+  let resolvedFiles = [];
+  let lastAssistantText = '';
+  const historyEntries = [];
+
+  function showTab(name) {
+    tabButtons.forEach(btn => btn.classList.toggle('active', btn.dataset.tab === name));
+    Object.entries(tabPanels).forEach(([k, panel]) => { if (panel) panel.style.display = (k === name ? '' : 'none'); });
+  }
+  function setAgentNotes(text) { if (agentEl.notes) agentEl.notes.textContent = text; }
+  function renderResolvedFiles() {
+    if (!agentEl.resolvedFiles) return;
+    if (!resolvedFiles.length) { agentEl.resolvedFiles.textContent = 'No files resolved yet.'; return; }
+    agentEl.resolvedFiles.innerHTML = '';
+    resolvedFiles.forEach((f) => {
+      const row = document.createElement('label');
+      row.className = 'file-row';
+      const cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = true; cb.dataset.path = f.path;
+      const span = document.createElement('span');
+      span.textContent = `${f.path}${f.language ? ` (${f.language})` : ''}${typeof f.score === 'number' ? ` [score ${f.score}]` : ''}`;
+      row.appendChild(cb); row.appendChild(span);
+      agentEl.resolvedFiles.appendChild(row);
+    });
+  }
+  function getSelectedResolvedPaths() {
+    if (!agentEl.resolvedFiles) return [];
+    return Array.from(agentEl.resolvedFiles.querySelectorAll('input[type="checkbox"][data-path]'))
+      .filter(cb => cb.checked).map(cb => cb.dataset.path);
+  }
+  const taskEntries = [];
+  function addTaskEntry(text) {
+    taskEntries.unshift({ ts: new Date().toLocaleTimeString(), text });
+    if (agentEl.tasksList) {
+      agentEl.tasksList.innerHTML = '';
+      taskEntries.slice(0, 50).forEach(t => {
+        const div = document.createElement('div'); div.className = 'history-item';
+        div.textContent = `[${t.ts}] ${t.text}`; agentEl.tasksList.appendChild(div);
+      });
+    }
+  }
+  function addHistoryEntry(text) {
+    historyEntries.unshift({ ts: new Date().toLocaleTimeString(), text });
+    if (!agentEl.historyList) return;
+    agentEl.historyList.innerHTML = '';
+    historyEntries.slice(0, 50).forEach(h => {
+      const div = document.createElement('div'); div.className = 'history-item';
+      div.textContent = `[${h.ts}] ${h.text}`; agentEl.historyList.appendChild(div);
+    });
+  }
+  function parseApplyBlocks(text) {
+    const changes = [];
+    const re = /```([a-zA-Z0-9_-]+)?\n([\s\S]*?)```/g;
+    let m;
+    while ((m = re.exec(String(text || '')))) {
+      const body = m[2] || '';
+      const lines = body.split('\n');
+      const first = (lines[0] || '').trim();
+      const pathMatch = first.match(/^(?:\/\/|#|--|<!--)\s*(?:file:)?\s*([A-Za-z0-9_./\\-]+\.[A-Za-z0-9]+)\s*(?:-->)?$/i);
+      if (pathMatch) {
+        const p = pathMatch[1].replace(/\\/g, '/');
+        const content = lines.slice(1).join('\n');
+        changes.push({ path: p, content, changeType: 'modify' });
+      }
+    }
+    return changes;
+  }
+
+  tabButtons.forEach(btn => btn.addEventListener('click', () => showTab(btn.dataset.tab || 'chat')));
+  showTab('chat');
+
+  agentEl.resolveBtn?.addEventListener('click', () => {
+    const task = (agentEl.taskInput?.value || '').trim();
+    if (!task) { setAgentNotes('Enter a task first.'); return; }
+    setAgentNotes('Resolving relevant files...');
+    post({ type: 'resolveFilesForTask', task, maxFiles: 30 });
+  });
+  agentEl.loadBtn?.addEventListener('click', () => {
+    const paths = getSelectedResolvedPaths();
+    if (!paths.length) { setAgentNotes('No resolved files selected.'); return; }
+    setAgentNotes(`Loading ${paths.length} file(s) into context...`);
+    post({ type: 'readFilesBulk', paths });
+  });
+  agentEl.runBtn?.addEventListener('click', () => {
+    const task = (agentEl.taskInput?.value || '').trim();
+    if (!task) { setAgentNotes('Enter a task first.'); return; }
+    // Ensure files are loaded first if we have resolved ones
+    const paths = getSelectedResolvedPaths();
+    if (paths.length) {
+      post({ type: 'readFilesBulk', paths });
+    }
+    const prompt = `You are a senior software engineer working in this VS Code project.\nTask: ${task}\n\nUse the attached project files/context. When proposing file edits, output code blocks where the FIRST line inside each code block is a file path comment like:\n// file: relative/path.ext\n(or # file: ... / <!-- file: ... -->)\nThen the full updated file content. Be precise and safe.`;
+    setAgentNotes('Running agent task...');
+    addTaskEntry(`Started: ${task.slice(0, 160)}`);
+    showTab('chat');
+    post({ type: 'sendMessage', text: prompt });
+  });
+  agentEl.applyBtn?.addEventListener('click', () => {
+    const changes = parseApplyBlocks(lastAssistantText);
+    if (!changes.length) {
+      setAgentNotes('No applicable code blocks found. Ask the model to return full file blocks with a first-line file path comment, e.g. // file: src/app.ts');
+      return;
+    }
+    setAgentNotes(`Applying ${changes.length} file change(s) to editor...`);
+    post({ type: 'applyEditorChanges', changes, preview: true });
+  });
+  agentEl.clearResolvedBtn?.addEventListener('click', () => {
+    resolvedFiles = []; renderResolvedFiles(); setAgentNotes('Cleared.');
+  });
+  document.getElementById('setupGpuBtn')?.addEventListener('click', () => {
+    post({ type: 'setupGpu' });
+  });
+
+  // Capture last assistant message by observing message list
+  const msgObserver = new MutationObserver(() => {
+    const msgs = Array.from(document.querySelectorAll('.msg.assistant .msg-content, .message.assistant, [data-role="assistant"]'));
+    // fallback: grab last assistant-ish text block
+    const all = Array.from(document.querySelectorAll('.msg'));
+    for (let i = all.length - 1; i >= 0; i--) {
+      const m = all[i];
+      if (m.classList.contains('assistant') || m.getAttribute('data-role') === 'assistant') {
+        lastAssistantText = m.innerText || m.textContent || lastAssistantText;
+        break;
+      }
+    }
+  });
+  const msgContainer = document.getElementById('messages');
+  if (msgContainer) msgObserver.observe(msgContainer, { childList: true, subtree: true, characterData: true });
+
+  // Extra message handling for new message types
+  window.addEventListener('message', (event) => {
+    const msg = event.data;
+    if (!msg || typeof msg !== 'object') return;
+    switch (msg.type) {
+      case 'fileIndexResults':
+        // show in agent tab resolved list as selectable items
+        resolvedFiles = (msg.files || []).map(f => ({ path: f.path, language: f.language, score: f.score }));
+        renderResolvedFiles();
+        setAgentNotes(`Found ${resolvedFiles.length} file(s).`);
+        showTab('agent');
+        break;
+      case 'filesResolvedForTask':
+        resolvedFiles = (msg.files || []).map(f => ({ path: f.path, language: f.language, score: f.score }));
+        renderResolvedFiles();
+        setAgentNotes(`Resolved ${resolvedFiles.length} file(s) for task${msg.keywords?.length ? ` (keywords: ${msg.keywords.join(', ')})` : ''}.`);
+        break;
+      case 'editorChangesApplied':
+        if (msg.ok) {
+          addHistoryEntry(`Applied ${ (msg.applied || []).length } file(s): ${(msg.applied || []).join(', ')}`);
+          setAgentNotes(`Applied ${(msg.applied || []).length} file(s) in VS Code editor.`);
+        } else {
+          addHistoryEntry(`Apply failed: ${msg.error || 'unknown error'}`);
+          setAgentNotes(`Apply failed: ${msg.error || 'unknown error'}`);
+        }
+        showTab('history');
+        break;
+      case 'chatStart':
+        // keep last assistant text reset on new stream start? no, wait for chatEnd
+        break;
+      case 'chatEnd':
+        // snapshot latest assistant text after stream ends
+        setTimeout(() => {
+          const all = Array.from(document.querySelectorAll('.msg'));
+          for (let i = all.length - 1; i >= 0; i--) {
+            const m = all[i];
+            if (m.classList.contains('assistant') || m.getAttribute('data-role') === 'assistant') {
+              lastAssistantText = m.innerText || m.textContent || lastAssistantText;
+              break;
+            }
+          }
+        }, 50);
         break;
       default:
         break;

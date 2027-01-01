@@ -166,6 +166,18 @@ active_extractions_lock = threading.Lock()
 project_readers: Dict[str, Any] = {}
 project_readers_lock = threading.Lock()
 
+# File index (fast search/read for agent)
+file_index = None
+try:
+    from ai_core.file_index import FileIndex as _FileIndex
+    file_index = _FileIndex(str(PROJECT_ROOT), max_cache_mb=100)
+    file_index.scan(force=True)
+    print(f"[ritai-backend] File index ready: {file_index.get_stats().get('total_files', 0)} files")
+except Exception as _fi_err:
+    print(f"[ritai-backend] File index unavailable: {_fi_err}")
+    file_index = None
+
+
 
 def _sse(event: str, data: Dict[str, Any]) -> str:
     return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
@@ -227,6 +239,12 @@ def _model_catalog() -> List[Dict[str, Any]]:
 
 
 def _status_payload() -> Dict[str, Any]:
+    fi_stats = {}
+    try:
+        if file_index is not None:
+            fi_stats = file_index.get_stats()
+    except Exception:
+        fi_stats = {}
     return {
         "ok": engine_import_error is None,
         "modelLoaded": bool(engine is not None and getattr(engine, "model", None) is not None),
@@ -237,6 +255,9 @@ def _status_payload() -> Dict[str, Any]:
         "hasMmproj": bool(getattr(engine, "has_mmproj", False)),
         "projectRoot": str(PROJECT_ROOT),
         "engineError": engine_import_error,
+        "fileIndexReady": file_index is not None,
+        "fileIndexFiles": int(fi_stats.get("total_files", 0) or 0),
+        "performance": (getattr(engine, "last_optimization", {}) if engine is not None else {}),
     }
 
 
@@ -293,14 +314,36 @@ def models_load(payload: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
     if not filename or not isinstance(filename, str):
         raise HTTPException(status_code=400, detail="Missing 'filename'")
 
+    gpu_layers = (payload or {}).get("gpuLayers")
+    if gpu_layers is None:
+        gpu_layers = (payload or {}).get("gpu_layers")
+    n_ctx = (payload or {}).get("nCtx") or (payload or {}).get("n_ctx")
+    load_kwargs = {}
+    if gpu_layers is not None:
+        try:
+            load_kwargs["gpu_layers"] = int(gpu_layers)
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=400, detail="Invalid 'gpuLayers'")
+    if n_ctx is not None:
+        try:
+            load_kwargs["n_ctx"] = int(n_ctx)
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=400, detail="Invalid 'nCtx'")
+
     with engine_lock:
         try:
-            engine.load_model(filename)
+            engine.load_model(filename, **load_kwargs)
             current_model_name = filename
         except Exception as e:
             raise HTTPException(status_code=500, detail=str(e))
 
-    return {"ok": True, "currentModel": current_model_name}
+    return {
+        "ok": True,
+        "currentModel": current_model_name,
+        "gpuActive": bool(getattr(engine, "active_gpu_layers", 0) != 0),
+        "activeGpuLayers": int(getattr(engine, "active_gpu_layers", 0) or 0),
+        "optimization": getattr(engine, "last_optimization", {}),
+    }
 
 
 @app.post("/models/download")
@@ -397,6 +440,124 @@ def files_cancel(payload: Dict[str, Any] = Body(default={})) -> Dict[str, Any]:
                 ev.set()
     return {"ok": True}
 
+
+
+@app.get("/performance")
+def performance_info() -> Dict[str, Any]:
+    try:
+        from ai_core.model_optimizer import get_performance_report
+        return {"ok": True, **get_performance_report(), "modelOptimization": getattr(engine, "last_optimization", {})}
+    except Exception as e:
+        return {"ok": False, "error": str(e)}
+
+
+@app.post("/file-index/scan")
+def file_index_scan(payload: Dict[str, Any] = Body(default={})):
+    if file_index is None:
+        raise HTTPException(status_code=503, detail="File index is not available.")
+    force = bool((payload or {}).get("force", False))
+    count = file_index.scan(force=force)
+    return {"ok": True, "filesIndexed": count, "stats": file_index.get_stats()}
+
+
+@app.post("/file-index/find")
+def file_index_find(payload: Dict[str, Any] = Body(default={})):
+    if file_index is None:
+        raise HTTPException(status_code=503, detail="File index is not available.")
+    pattern = (payload or {}).get("pattern")
+    language = (payload or {}).get("language")
+    max_results = int((payload or {}).get("maxResults") or (payload or {}).get("max_results") or 500)
+    max_results = max(1, min(max_results, 5000))
+    files = file_index.find_files(pattern=pattern, language=language, max_results=max_results)
+    # Return lightweight payload (no abs_path)
+    out = [{"path": f["path"], "size": f["size"], "language": f["language"]} for f in files]
+    return {"ok": True, "files": out, "count": len(out)}
+
+
+@app.post("/file-index/read")
+def file_index_read(payload: Dict[str, Any] = Body(...)):
+    if file_index is None:
+        raise HTTPException(status_code=503, detail="File index is not available.")
+    rel_path = (payload or {}).get("path")
+    if not rel_path or not isinstance(rel_path, str):
+        raise HTTPException(status_code=400, detail="Missing 'path'")
+    result = file_index.read_file(rel_path)
+    if result is None:
+        raise HTTPException(status_code=404, detail=f"File not found: {rel_path}")
+    content, language = result
+    return {"ok": True, "path": rel_path.replace("\\", "/"), "content": content, "language": language, "lines": content.count("\n") + 1}
+
+
+@app.post("/file-index/read-bulk")
+def file_index_read_bulk(payload: Dict[str, Any] = Body(...)):
+    if file_index is None:
+        raise HTTPException(status_code=503, detail="File index is not available.")
+    paths = (payload or {}).get("paths") or []
+    if not isinstance(paths, list):
+        raise HTTPException(status_code=400, detail="'paths' must be a list")
+    max_total_chars = int((payload or {}).get("maxTotalChars") or (payload or {}).get("max_total_chars") or 1000000)
+    max_total_chars = max(1000, min(max_total_chars, 4000000))
+    cleaned = [str(p) for p in paths if isinstance(p, str) and p.strip()]
+    data = file_index.read_files_bulk(cleaned, max_total_chars=max_total_chars)
+    files = []
+    total_chars = 0
+    for p, (content, language) in data.items():
+        files.append({"path": p, "content": content, "language": language, "lines": content.count("\n") + 1, "size": len(content)})
+        total_chars += len(content)
+    missing = [p for p in cleaned if p.replace("\\", "/").lstrip("/") not in data]
+    return {"ok": True, "files": files, "totalChars": total_chars, "missing": missing}
+
+
+@app.post("/file-index/stats")
+def file_index_stats(payload: Dict[str, Any] = Body(default={})):
+    if file_index is None:
+        raise HTTPException(status_code=503, detail="File index is not available.")
+    return {"ok": True, "stats": file_index.get_stats()}
+
+
+@app.post("/file-index/resolve")
+def file_index_resolve(payload: Dict[str, Any] = Body(default={})):
+    """Resolve relevant files for a natural-language task without manual selection."""
+    if file_index is None:
+        raise HTTPException(status_code=503, detail="File index is not available.")
+    task = str((payload or {}).get("task") or "").strip()
+    entry_files = (payload or {}).get("entryFiles") or (payload or {}).get("entry_files") or []
+    max_files = int((payload or {}).get("maxFiles") or (payload or {}).get("max_files") or 20)
+    max_files = max(1, min(max_files, 200))
+    language = (payload or {}).get("language")
+    # Tokenize task into simple keywords
+    import re as _re
+    words = [w.lower() for w in _re.findall(r"[A-Za-z0-9_./-]{3,}", task)]
+    # prioritize common code-relevant words
+    stop = {"the","and","for","with","this","that","from","into","fix","bug","code","file","files","update","change","make","please","add","implement","issue","error"}
+    keywords = [w for w in words if w not in stop][:8]
+    scored = {}
+    # Seed from entry files
+    for p in entry_files if isinstance(entry_files, list) else []:
+        if isinstance(p, str) and p.strip():
+            scored[p.replace("\\", "/").lstrip("/")] = 100
+    # Keyword search
+    for kw in keywords:
+        for f in file_index.find_files(pattern=kw, language=language, max_results=200):
+            p = f["path"]
+            score = scored.get(p, 0)
+            name = Path(p).name.lower()
+            if kw.lower() in name:
+                score += 10
+            else:
+                score += 3
+            scored[p] = score
+    # If no keywords, return recent-ish top files by language
+    if not scored:
+        for f in file_index.find_files(pattern=None, language=language, max_results=max_files):
+            scored[f["path"]] = 1
+    ranked = sorted(scored.items(), key=lambda kv: (-kv[1], kv[0]))[:max_files]
+    files = []
+    for p, score in ranked:
+        info = file_index.read_file(p)
+        lang = info[1] if info else "text"
+        files.append({"path": p, "score": score, "language": lang})
+    return {"ok": True, "files": files, "keywords": keywords, "count": len(files)}
 
 @app.post("/files/extract")
 def files_extract(payload: Dict[str, Any] = Body(...)):

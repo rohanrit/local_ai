@@ -91,6 +91,11 @@ export class BackendClient {
       useWsl: cfg.get<boolean>('useWsl', false),
       wslDistro: cfg.get<string>('wslDistro', 'Ubuntu') || 'Ubuntu',
       wslPythonPath: cfg.get<string>('wslPythonPath', '~/ai-proj-venv/bin/python') || '~/ai-proj-venv/bin/python',
+      enableGPU: cfg.get<boolean>('enableGPU', true),
+      gpuLayers: cfg.get<number>('gpuLayers', -1),
+      contextWindow: cfg.get<number>('contextWindow', 4096),
+      inlineSuggestionMode: cfg.get<string>('inlineSuggestionMode', 'aggressive'),
+      enableEditorIntegration: cfg.get<boolean>('enableEditorIntegration', true),
     };
   }
 
@@ -202,7 +207,26 @@ export class BackendClient {
       const wslProjectRoot = winToWslPath(projectRoot);
       const wslModelDirs = effectiveModelDirs.map(winToWslPath).join(';');
       const wslDownloadDir = downloadDir ? winToWslPath(downloadDir) : '';
-      const wslPython = cfg.wslPythonPath || '~/ai-proj-venv/bin/python';
+      let wslPython = cfg.wslPythonPath || '~/ai-proj-venv/bin/python';
+      
+      // Verify WSL Python exists; fall back to system python3 if not
+      try {
+        const pythonPath = wslPython.replace(/'/g, `'\\''`);
+        const pythonCheckScript = `if ! test -x '${pythonPath}'; then echo 'python3'; else echo '${pythonPath}'; fi`;
+        const verifyResult = await new Promise<string>((resolve) => {
+          cp.execFile('wsl.exe', ['-d', cfg.wslDistro, '--', 'bash', '-c', pythonCheckScript],
+            { timeout: 5000 }, (err, stdout) => {
+              resolve(String(stdout || 'python3').trim());
+            });
+        });
+        if (verifyResult && verifyResult !== wslPython) {
+          this.output.appendLine(`[backend] Configured WSL Python not found; falling back to: ${verifyResult}`);
+          wslPython = verifyResult;
+        }
+      } catch (e) {
+        this.output.appendLine(`[backend] Could not verify WSL Python; using system python3: ${e instanceof Error ? e.message : String(e)}`);
+        wslPython = 'python3';
+      }
 
       const parts: string[] = [
         wslCommandToken(wslPython), '-u', shellQuotePosix(wslServerScript),
@@ -216,7 +240,8 @@ export class BackendClient {
       if (wslDownloadDir) {
         parts.push('--models-dir', shellQuotePosix(wslDownloadDir));
       }
-      const bashCmd = `cd ${shellQuotePosix(wslProjectRoot)} && ${parts.join(' ')}`;
+      const optEnv = `RITAI_ENABLE_GPU=${cfg.enableGPU ? '1' : '0'} RITAI_GPU_LAYERS=${cfg.gpuLayers} `;
+      const bashCmd = `${optEnv}cd ${shellQuotePosix(wslProjectRoot)} && ${parts.join(' ')}`;
       command = 'wsl.exe';
       args = ['-d', cfg.wslDistro, '--', 'bash', '-lc', bashCmd];
       spawnCwd = process.cwd();
@@ -246,19 +271,30 @@ export class BackendClient {
         ...process.env,
         PYTHONUNBUFFERED: '1',
         LOCAL_AI_PROJECT_ROOT: projectRoot,
+        RITAI_ENABLE_GPU: cfg.enableGPU ? '1' : '0',
+        RITAI_GPU_LAYERS: String(cfg.gpuLayers),
+        RITAI_N_CTX: String(cfg.contextWindow),
       },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
 
     this.process = child;
+    let recentBackendOutput = '';
+    let processLaunchError: Error | undefined;
+    const captureOutput = (data: Buffer) => {
+      const text = formatBackendOutput(data);
+      this.output.append(text);
+      recentBackendOutput = (recentBackendOutput + text).slice(-4000);
+    };
 
     child.stdout?.on('data', (data: Buffer) => {
-      this.output.append(formatBackendOutput(data));
+      captureOutput(data);
     });
     child.stderr?.on('data', (data: Buffer) => {
-      this.output.append(formatBackendOutput(data));
+      captureOutput(data);
     });
     child.on('error', (err) => {
+      processLaunchError = err;
       this.output.appendLine(`[backend] Process error: ${err.message}`);
     });
     child.on('exit', (code, signal) => {
@@ -272,8 +308,17 @@ export class BackendClient {
     const deadline = Date.now() + 20000;
     let lastErr: unknown;
     while (Date.now() < deadline) {
+      if (processLaunchError) {
+        throw new Error(`Could not start the backend process: ${processLaunchError.message}`);
+      }
       if (child.exitCode !== null) {
-        throw new Error(`Backend process exited early with code ${child.exitCode}. See "Rit AI" output for details.`);
+        const wslHint = cfg.useWsl && child.exitCode === 4294967295
+          ? `WSL could not start the "${cfg.wslDistro}" distribution. Check it with "wsl --list --verbose" and open it once from the Start menu if its Linux user has not been created.\n`
+          : '';
+        const outputDetail = recentBackendOutput.trim()
+          ? `\nBackend output:\n${recentBackendOutput.trim()}`
+          : '\nNo backend output was produced. Check the "Rit AI" output channel for startup diagnostics.';
+        throw new Error(`${wslHint}Backend process exited early with code ${child.exitCode}.${outputDetail}`);
       }
       try {
         if (await this.isHealthy()) {
@@ -332,8 +377,30 @@ export class BackendClient {
     return res;
   }
 
-  async loadModel(filename: string): Promise<{ ok: boolean; currentModel: string }> {
-    return (await this.request('POST', '/models/load', { filename })) as { ok: boolean; currentModel: string };
+  async loadModel(filename: string): Promise<{
+    ok: boolean;
+    currentModel: string;
+    gpuActive?: boolean;
+    activeGpuLayers?: number;
+    optimization?: Record<string, unknown>;
+  }> {
+    const cfg = this.config;
+    const payload: Record<string, unknown> = {
+      filename,
+      gpuLayers: cfg.enableGPU ? cfg.gpuLayers : 0,
+      nCtx: cfg.contextWindow,
+    };
+    return (await this.request('POST', '/models/load', payload, cfg.requestTimeoutMs)) as {
+      ok: boolean;
+      currentModel: string;
+      gpuActive?: boolean;
+      activeGpuLayers?: number;
+      optimization?: Record<string, unknown>;
+    };
+  }
+
+  async getPerformance(): Promise<Record<string, unknown>> {
+    return (await this.request('GET', '/performance')) as Record<string, unknown>;
   }
 
   async refreshModels(): Promise<{ models: string[] }> {
@@ -603,6 +670,27 @@ export class BackendClient {
       target_format: targetFormat,
       quality,
     })) as ImageOperationResult;
+  }
+
+  async scanFileIndex(force = false): Promise<{ ok: boolean; filesIndexed: number }> {
+    return (await this.request('POST', '/file-index/scan', { force }, 120000)) as { ok: boolean; filesIndexed: number };
+  }
+
+  async findIndexedFiles(pattern?: string, language?: string, maxResults = 500): Promise<Array<{ path: string; size: number; language: string }>> {
+    const res = (await this.request('POST', '/file-index/find', { pattern, language, maxResults }, 30000)) as { files?: Array<{ path: string; size: number; language: string }> };
+    return res.files || [];
+  }
+
+  async readIndexedFile(filePath: string): Promise<{ path: string; content: string; language: string; lines: number }> {
+    return (await this.request('POST', '/file-index/read', { path: filePath }, 60000)) as { path: string; content: string; language: string; lines: number };
+  }
+
+  async readIndexedFilesBulk(paths: string[], maxTotalChars = 1000000): Promise<{ files: ProjectFileContent[]; missing: string[]; totalChars: number }> {
+    return (await this.request('POST', '/file-index/read-bulk', { paths, maxTotalChars }, 120000)) as { files: ProjectFileContent[]; missing: string[]; totalChars: number };
+  }
+
+  async resolveFilesForTask(task: string, maxFiles = 20, language?: string): Promise<{ files: Array<{ path: string; score: number; language: string }>; keywords: string[] }> {
+    return (await this.request('POST', '/file-index/resolve', { task, maxFiles, language }, 60000)) as { files: Array<{ path: string; score: number; language: string }>; keywords: string[] };
   }
 
   async scanProject(root?: string, maxFiles = 500): Promise<ProjectInfo> {
